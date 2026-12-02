@@ -18,12 +18,17 @@ impl Imports<'_> {
                 "keyring",
                 "serde_json",
                 "directories",
+                "tokio",
+                "async_std",
+                "url",
                 "infrastructure",
                 "application",
             ]
             .into_iter()
             .any(contains),
-            Some("application") => contains("infrastructure"),
+            Some("application") => ["infrastructure", "reqwest", "keyring"]
+                .into_iter()
+                .any(contains),
             _ => false,
         };
         let cross_module = MODULES
@@ -89,8 +94,8 @@ fn scan(path: &Path, module_root: &Path, module: &str, violations: &mut Vec<Stri
             .next()
             .and_then(|part| part.as_os_str().to_str());
         let source = fs::read_to_string(path).unwrap();
-        let file = syn::parse_file(&source)
-            .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        let file =
+            syn::parse_file(&source).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
         let mut imports = Imports {
             module,
             layer,
