@@ -2,6 +2,8 @@ use super::{CoreConfig, MockProjects, ProviderMode, UmbrellaCore};
 use crate::authentication::{PollOutcomeView, common::TestClock};
 use std::sync::Arc;
 
+mod remove_project;
+
 #[tokio::test]
 async fn projects_require_a_session_and_preserve_mock_order_and_empty_variant() {
     for (mode, empty) in [(MockProjects::Default, false), (MockProjects::Empty, true)] {
@@ -19,6 +21,10 @@ async fn projects_require_a_session_and_preserve_mock_order_and_empty_variant() 
         )
         .unwrap();
         let query = core.project_query();
+        assert_eq!(
+            query.remove_project("missing").await.unwrap_err().code,
+            "unauthenticated"
+        );
         assert_eq!(
             query.get_project("missing").await.unwrap_err().code,
             "unauthenticated"

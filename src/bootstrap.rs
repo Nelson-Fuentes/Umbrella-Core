@@ -34,11 +34,24 @@ use crate::shared_kernel::{Clock, SystemClock};
 use crate::workspace::{
     ProjectQueryPort,
     application::usecases::ProjectQueries,
+    domain::repositories::project_repository::ProjectRepository,
     infrastructure::{
-        adapters::authentication_current_user::AuthenticationCurrentUser,
-        datasources::mock_projects_datasource::MockProjectsDatasource,
-        repositories::mock_project_repository::MockProjectRepository,
+        adapters::{
+            authentication_current_user::AuthenticationCurrentUser,
+            authentication_session_token::AuthenticationSessionToken,
+            github_projects_adapter::GithubProjectsAdapter,
+        },
+        datasources::github_projects_graphql_datasource::GithubProjectsGraphqlDatasource,
+        repositories::{
+            github_project_repository::GithubProjectRepository,
+            sqlite_projects_registry_repository::SqliteProjectsRegistryRepository,
+        },
     },
+};
+#[cfg(any(test, all(debug_assertions, feature = "test-support")))]
+use crate::workspace::infrastructure::{
+    datasources::mock_projects_datasource::MockProjectsDatasource,
+    repositories::mock_project_repository::MockProjectRepository,
 };
 
 #[derive(Debug)]
@@ -127,11 +140,34 @@ impl UmbrellaCore {
             events: Arc::new(BroadcastEventPublisher::default()),
             session_operation: Default::default(),
         });
-        let workspace = ProjectQueries {
-            users: Box::new(AuthenticationCurrentUser(auth.clone())),
-            projects: Box::new(MockProjectRepository(MockProjectsDatasource::new(
+        let projects: Box<dyn ProjectRepository> = match config.provider_mode {
+            ProviderMode::Real => {
+                std::fs::create_dir_all(&data_dir)
+                    .map_err(|_| AuthenticationError::Initialization)?;
+                let tokens = Arc::new(AuthenticationSessionToken(auth.clone()));
+                let github = GithubProjectsAdapter(GithubProjectsGraphqlDatasource::new(
+                    reqwest::Client::new(),
+                    tokens,
+                ));
+                let registry = SqliteProjectsRegistryRepository::open(
+                    &data_dir.join("projects_registry.sqlite3"),
+                )
+                .map_err(|_| AuthenticationError::Initialization)?;
+                Box::new(GithubProjectRepository {
+                    github: Box::new(github),
+                    registry: Box::new(registry),
+                })
+            }
+            #[cfg(any(test, all(debug_assertions, feature = "test-support")))]
+            ProviderMode::Fake => Box::new(MockProjectRepository(MockProjectsDatasource::new(
                 matches!(config.mock_projects, MockProjects::Empty),
             ))),
+            #[cfg(all(debug_assertions, not(test), not(feature = "test-support")))]
+            ProviderMode::Fake => return Err(AuthenticationError::Initialization),
+        };
+        let workspace = ProjectQueries {
+            users: Box::new(AuthenticationCurrentUser(auth.clone())),
+            projects,
         };
         Ok(Self { auth, workspace })
     }

@@ -1,3 +1,5 @@
+use super::repositories::project_repository::ProjectFailureKind;
+
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum WorkspaceError {
     #[error("Inicia sesión para ver tus proyectos")]
@@ -6,4 +8,6 @@ pub(crate) enum WorkspaceError {
     NotFound,
     #[error("No pudimos leer tus proyectos")]
     InvalidData,
+    #[error(transparent)]
+    Project(#[from] ProjectFailureKind),
 }

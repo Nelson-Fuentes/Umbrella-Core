@@ -19,6 +19,8 @@ struct StoredUser {
     identities: Vec<(String, String)>,
     last_provider: String,
     display_name: String,
+    #[serde(default)]
+    login: String,
     avatar_url: Option<String>,
     verified_email: Option<String>,
 }
@@ -47,7 +49,7 @@ impl StoredUser {
             UserId::new(self.id).map_err(|_| AuthenticationError::Persistence)?,
             identities,
             provider_id(self.last_provider)?,
-            UserProfile::new(self.display_name, avatar_url, email)?,
+            UserProfile::new(self.display_name, self.login, avatar_url, email)?,
         )
     }
 }
@@ -101,6 +103,7 @@ impl UserRepository for JsonUserRepository {
                 .collect(),
             last_provider: user.last_provider().as_str().into(),
             display_name: profile.display_name.clone(),
+            login: profile.login.clone(),
             avatar_url: profile.avatar_url.clone(),
             verified_email: profile
                 .verified_email

@@ -10,6 +10,6 @@ impl ProjectQueries {
             .await
             .ok_or(WorkspaceError::Unauthenticated)?;
         let id = ProjectId::new(project_id).map_err(|_| WorkspaceError::NotFound)?;
-        project_view(self.projects.get(&id).ok_or(WorkspaceError::NotFound)?)
+        project_view(self.projects.get(&id).await?.ok_or(WorkspaceError::NotFound)?)
     }
 }

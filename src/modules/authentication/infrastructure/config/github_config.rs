@@ -5,7 +5,7 @@ pub(crate) struct GithubConfig {
 }
 
 impl GithubConfig {
-    pub(crate) const SCOPE: &str = "read:user user:email";
+    pub(crate) const SCOPE: &str = "read:user user:email project read:org";
 
     pub(crate) fn new(client_id: String) -> Self {
         Self {

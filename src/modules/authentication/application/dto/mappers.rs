@@ -48,6 +48,7 @@ pub(crate) fn session_view(
         user: UserView {
             id: user.id().as_uuid().to_string(),
             display_name: profile.display_name.clone(),
+            login: profile.login.clone(),
             avatar_url: profile.avatar_url.clone(),
             verified_email: profile
                 .verified_email

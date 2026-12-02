@@ -39,10 +39,11 @@ pub(crate) fn profile(
 ) -> Result<(ProviderIdentity, UserProfile), AuthenticationError> {
     let provider = ProviderId::new("github").map_err(|_| AuthenticationError::Initialization)?;
     let identity = ProviderIdentity::new(provider, user.id.to_string())?;
+    let login = user.login;
     let display_name = user
         .name
         .filter(|name| !name.trim().is_empty())
-        .unwrap_or(user.login);
+        .unwrap_or_else(|| login.clone());
     let avatar = user
         .avatar_url
         .and_then(|value| Url::parse(&value).ok())
@@ -52,5 +53,5 @@ pub(crate) fn profile(
         .into_iter()
         .find(|item| item.primary && item.verified)
         .and_then(|item| VerifiedEmail::new(&item.email).ok());
-    Ok((identity, UserProfile::new(display_name, avatar, email)?))
+    Ok((identity, UserProfile::new(display_name, login, avatar, email)?))
 }

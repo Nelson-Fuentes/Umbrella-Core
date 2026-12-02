@@ -30,7 +30,7 @@ fn user_requires_unique_identities_and_a_linked_last_provider() {
     let github = ProviderId::new("github").unwrap();
     let google = ProviderId::new("google").unwrap();
     let identity = ProviderIdentity::new(github.clone(), "123").unwrap();
-    let profile = UserProfile::new("Octocat", None, None).unwrap();
+    let profile = UserProfile::new("Octocat", "octocat", None, None).unwrap();
     let id = UserId::generate();
     assert!(User::new(id, vec![], github.clone(), profile.clone()).is_err());
     assert!(User::new(id, vec![identity.clone()], google, profile.clone()).is_err());

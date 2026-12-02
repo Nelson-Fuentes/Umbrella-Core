@@ -9,15 +9,11 @@ impl ProjectQueries {
             .current_user()
             .await
             .ok_or(WorkspaceError::Unauthenticated)?;
-        let mut groups = self.projects.list_groups(user);
+        let mut groups = self.projects.list_groups(user).await.map_err(WorkspaceError::from)?;
         for group in &mut groups {
-            group
-                .projects
-                .sort_by_key(|project| std::cmp::Reverse(project.last_activity));
+            group.projects.sort_by_key(|project| std::cmp::Reverse(project.last_activity));
         }
-        Ok(groups
-            .into_iter()
-            .map(group_view)
-            .collect::<Result<_, _>>()?)
+
+        Ok(groups.into_iter().map(group_view).collect::<Result<_, _>>()?)
     }
 }

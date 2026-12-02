@@ -60,7 +60,7 @@ impl IdentityProviderPort for FakeIdentityProvider {
     ) -> Result<(ProviderIdentity, UserProfile), AuthenticationError> {
         Ok((
             ProviderIdentity::new(self.0.id.clone(), "test-user")?,
-            UserProfile::new("Usuario de prueba", None, None)?,
+            UserProfile::new("Usuario de prueba", "usuario-prueba", None, None)?,
         ))
     }
 

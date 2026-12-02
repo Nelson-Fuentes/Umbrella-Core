@@ -66,4 +66,9 @@ impl SessionQueryPort for AuthenticationService {
     async fn current_session(&self) -> Option<SessionView> {
         self.get_current_session().await
     }
+
+    async fn current_access_token(&self) -> Option<String> {
+        let session = self.get_current_session().await?;
+        self.secrets.get(&session.session_id).await.ok().flatten()
+    }
 }

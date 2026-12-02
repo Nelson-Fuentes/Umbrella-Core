@@ -1,6 +1,5 @@
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ProjectStatus {
-    Active,
-    Paused,
-    Archived,
+    PendienteDeAgregar,
+    Agregado,
 }
