@@ -7,7 +7,6 @@ use super::super::super::domain::{
     enums::{availability::Availability, project_status::ProjectStatus},
     ports::github_projects_port::{GithubProject, GithubProjectsPort},
     repositories::project_repository::{ProjectFailureKind, ProjectPage, matches_search},
-    value_objects::config_item::UmbrellaProjectConfigItem,
 };
 use super::super::datasources::github_projects_graphql_datasource::{
     GithubProjectsGraphqlDatasource, GraphqlFailure, PageInfo, ProjectNode,
@@ -126,22 +125,6 @@ impl GithubProjectsPort for GithubProjectsAdapter {
         }
 
         project(self.0.create(&owner_id, title).await?)
-    }
-
-    async fn read_configuration(
-        &self,
-        _id: &ProjectId,
-    ) -> Result<Vec<UmbrellaProjectConfigItem>, ProjectFailureKind> {
-        Ok(UmbrellaProjectConfigItem::mock_checklist(false))
-    }
-
-    async fn apply_configuration(
-        &self,
-        _id: &ProjectId,
-        _items: &[UmbrellaProjectConfigItem],
-    ) -> Result<(), ProjectFailureKind> {
-        // La configuración canónica se definirá en una especificación posterior.
-        Ok(())
     }
 }
 

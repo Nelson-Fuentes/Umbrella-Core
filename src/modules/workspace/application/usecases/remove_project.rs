@@ -6,6 +6,7 @@ use crate::shared_kernel::ProjectId;
 impl ProjectQueries {
     pub(super) async fn confirm_project_removal(
         &self,
+        umbrella_project_id: &str,
         project_node_id: &str,
     ) -> Result<ProjectView, WorkspaceError> {
         self.users
@@ -14,6 +15,10 @@ impl ProjectQueries {
             .ok_or(WorkspaceError::Unauthenticated)?;
 
         let id = ProjectId::new(project_node_id).map_err(|_| WorkspaceError::NotFound)?;
-        project_view(self.projects.remove_project(&id).await?)
+        project_view(
+            self.projects
+                .remove_project(umbrella_project_id, &id)
+                .await?,
+        )
     }
 }

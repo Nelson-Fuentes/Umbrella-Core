@@ -1,14 +1,17 @@
 use async_trait::async_trait;
 
 use super::super::super::domain::{
-    entities::{project::Project, project_group::ProjectGroup, umbrella_project_record::RegistryOperation},
+    entities::{
+        project::Project, project_group::ProjectGroup, umbrella_project_record::RegistryOperation,
+    },
     enums::{availability::Availability, project_status::ProjectStatus},
     ports::github_projects_port::GithubProjectsPort,
     repositories::{
-        project_repository::{AddProjectPreview, ProjectFailureKind, ProjectPage, ProjectRepository, matches_search},
-        projects_registry_repository::{ProjectsRegistryRepository, RegistryEntry},
+        project_repository::{
+            ProjectFailureKind, ProjectPage, ProjectRepository, matches_search,
+        },
+        projects_registry_repository::{ProjectsRegistryRepository, RegistryEntry, REGISTRY_PAGE_SIZE},
     },
-    value_objects::config_item::UmbrellaProjectConfigItem,
 };
 use crate::shared_kernel::{ProjectId, UserId};
 
@@ -37,23 +40,51 @@ impl GithubProjectRepository {
     }
 
     async fn candidate(&self, id: &ProjectId) -> Result<Project, ProjectFailureKind> {
-        let remote = self.github.resolve(id).await?.ok_or(ProjectFailureKind::NotFound)?;
+        let remote = self
+            .github
+            .resolve(id)
+            .await?
+            .ok_or(ProjectFailureKind::NotFound)?;
         if !remote.can_administer {
             return Err(ProjectFailureKind::SinPermisos);
         }
         Ok(remote.project)
     }
 
-    async fn mark_added(&self, project: Project) -> Result<Project, ProjectFailureKind> {
+    async fn mark_added(
+        &self,
+        umbrella_project_id: &str,
+        project: Project,
+    ) -> Result<Project, ProjectFailureKind> {
         let id = project.node_id.clone();
-        let entry = self.registry.apply(&id, RegistryOperation::Agregar, Some(project)).await?;
+        let entry = self
+            .registry
+            .apply(
+                umbrella_project_id,
+                &id,
+                RegistryOperation::Agregar,
+                Some(project),
+            )
+            .await?;
         Ok(entry.project)
     }
 }
 
 #[async_trait]
 impl ProjectRepository for GithubProjectRepository {
-    async fn list_groups(&self, _: UserId) -> Result<Vec<ProjectGroup>, ProjectFailureKind> {
+    async fn active_board(&self, scope: &str) -> Result<Option<ProjectId>, ProjectFailureKind> {
+        self.registry.active_board(scope).await
+    }
+
+    async fn set_active_board(&self, scope: &str, id: &ProjectId) -> Result<(), ProjectFailureKind> {
+        self.registry.set_active_board(scope, id).await
+    }
+
+    async fn list_groups(
+        &self,
+        umbrella_project_id: &str,
+        _: UserId,
+    ) -> Result<Vec<ProjectGroup>, ProjectFailureKind> {
         let mut groups = Vec::new();
 
         for (status, id, name) in [
@@ -68,7 +99,9 @@ impl ProjectRepository for GithubProjectRepository {
             let mut cursor = None;
 
             loop {
-                let page = self.list_projects(status, cursor.as_deref(), None).await?;
+                let page = self
+                    .list_projects(umbrella_project_id, status, cursor.as_deref(), None)
+                    .await?;
                 projects.extend(page.items);
                 cursor = page.next_cursor;
                 if cursor.is_none() {
@@ -76,44 +109,65 @@ impl ProjectRepository for GithubProjectRepository {
                 }
             }
 
-            groups.push(ProjectGroup { id: id.into(), name: name.into(), projects });
+            groups.push(ProjectGroup {
+                id: id.into(),
+                name: name.into(),
+                projects,
+            });
         }
 
         Ok(groups)
     }
 
-    async fn get(&self, id: &ProjectId) -> Result<Option<Project>, ProjectFailureKind> {
-        if let Some(entry) = self.registry.find(id).await? {
+    async fn get(
+        &self,
+        umbrella_project_id: &str,
+        id: &ProjectId,
+    ) -> Result<Option<Project>, ProjectFailureKind> {
+        if let Some(entry) = self.registry.find(umbrella_project_id, id).await? {
             return self.registered_project(entry).await;
         }
-        Ok(self.github.resolve(id).await?
+        Ok(self
+            .github
+            .resolve(id)
+            .await?
             .filter(|remote| remote.can_administer)
             .map(|remote| remote.project))
     }
 
     async fn list_projects(
         &self,
+        umbrella_project_id: &str,
         group: ProjectStatus,
         cursor: Option<&str>,
         search_term: Option<&str>,
     ) -> Result<ProjectPage, ProjectFailureKind> {
         match group {
             ProjectStatus::Agregado => {
-                let page = self.registry.list_added(cursor).await?;
+                let mut ids = self
+                    .registry
+                    .associated_projects(umbrella_project_id, cursor)
+                    .await?;
+                let has_more = ids.len() > REGISTRY_PAGE_SIZE;
+                ids.truncate(REGISTRY_PAGE_SIZE);
+                let next_cursor = ids.last().filter(|_| has_more).map(|id| id.as_str().to_owned());
                 let mut items = Vec::new();
 
-                for entry in page.entries {
-                    if let Some(project) = self.registered_project(entry).await? {
-                        if matches_search(&project.title, search_term) {
-                            items.push(project);
-                        }
+                for id in ids {
+                    if let Some(remote) = self.github.resolve(&id).await?
+                        && remote.can_administer
+                        && matches_search(&remote.project.title, search_term)
+                    {
+                        let mut project = remote.project;
+                        project.status = ProjectStatus::Agregado;
+                        items.push(project);
                     }
                 }
 
                 Ok(ProjectPage {
                     items,
-                    has_more: page.next_cursor.is_some(),
-                    next_cursor: page.next_cursor,
+                    has_more,
+                    next_cursor,
                 })
             }
             ProjectStatus::PendienteDeAgregar => {
@@ -121,60 +175,67 @@ impl ProjectRepository for GithubProjectRepository {
                 let mut items = Vec::new();
 
                 for project in page.items {
-                    let entry = self.registry.find(&project.node_id).await?;
-                    if !entry.is_some_and(|entry| entry.record.last_operation == RegistryOperation::Agregar) {
+                    if !self.registry.has_repository_association(&project.node_id).await? {
                         items.push(project);
                     }
                 }
 
-                Ok(ProjectPage { items, next_cursor: page.next_cursor, has_more: page.has_more })
+                Ok(ProjectPage {
+                    items,
+                    next_cursor: page.next_cursor,
+                    has_more: page.has_more,
+                })
             }
         }
     }
 
     async fn preview_add_project(
         &self,
+        _: &str,
         id: &ProjectId,
-    ) -> Result<AddProjectPreview, ProjectFailureKind> {
-        let mut project = self.candidate(id).await?;
-        if let Some(entry) = self.registry.find(id).await? {
-            project = entry.record.apply_to(project);
-        }
-        let config_items = self.github.read_configuration(id).await?;
-        Ok(AddProjectPreview { project, config_items })
+    ) -> Result<Project, ProjectFailureKind> {
+        self.candidate(id).await
     }
 
-    async fn add_project(&self, id: &ProjectId) -> Result<Project, ProjectFailureKind> {
-        if let Some(entry) = self.registry.find(id).await? {
-            if entry.record.last_operation == RegistryOperation::Agregar {
-                return Ok(entry.project);
-            }
+    async fn add_project(
+        &self,
+        umbrella_project_id: &str,
+        id: &ProjectId,
+    ) -> Result<Project, ProjectFailureKind> {
+        if let Some(entry) = self.registry.find(umbrella_project_id, id).await?
+            && entry.record.last_operation == RegistryOperation::Agregar
+        {
+            return Ok(entry.project);
         }
 
         let project = self.candidate(id).await?;
-        let missing: Vec<_> = self.github.read_configuration(id).await?
-            .into_iter()
-            .filter(|item| !item.present)
-            .collect();
-        self.github.apply_configuration(id, &missing).await?;
-        self.mark_added(project).await
+        self.mark_added(umbrella_project_id, project).await
     }
 
-    async fn create_project(&self, title: &str, owner: &str) -> Result<Project, ProjectFailureKind> {
+    async fn create_project(
+        &self,
+        _: &str,
+        title: &str,
+        owner: &str,
+    ) -> Result<Project, ProjectFailureKind> {
         let title = title.trim();
         let owner = owner.trim();
         if title.is_empty() || owner.is_empty() {
             return Err(ProjectFailureKind::InvalidData);
         }
 
-        let project = self.github.create(title, owner).await?;
-        let configuration = UmbrellaProjectConfigItem::mock_checklist(true);
-        self.github.apply_configuration(&project.node_id, &configuration).await?;
-        self.mark_added(project).await
+        self.github.create(title, owner).await
     }
 
-    async fn remove_project(&self, id: &ProjectId) -> Result<Project, ProjectFailureKind> {
-        let entry = self.registry.apply(id, RegistryOperation::Quitar, None).await?;
+    async fn remove_project(
+        &self,
+        umbrella_project_id: &str,
+        id: &ProjectId,
+    ) -> Result<Project, ProjectFailureKind> {
+        let entry = self
+            .registry
+            .apply(umbrella_project_id, id, RegistryOperation::Quitar, None)
+            .await?;
         Ok(entry.project)
     }
 }
