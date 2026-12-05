@@ -4,7 +4,7 @@ use super::common;
 use crate::{
     authentication::{
         LoginPort, PollOutcomeView, SessionPort,
-        domain::{enums::ProviderStatus, value_objects::ProviderDescriptor},
+        domain::value_objects::ProviderDescriptor,
         infrastructure::fakes::fake_identity_provider::FakeIdentityProvider,
     },
     shared_kernel::ProviderId,
@@ -16,7 +16,6 @@ async fn a_second_provider_can_authenticate_and_restore() {
         ProviderDescriptor {
             id: ProviderId::new("another-provider").unwrap(),
             display_name: "Otro proveedor".into(),
-            status: ProviderStatus::Enabled,
         },
         Default::default(),
     );

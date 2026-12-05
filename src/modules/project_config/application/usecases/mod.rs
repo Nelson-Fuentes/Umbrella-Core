@@ -1,0 +1,10 @@
+mod link_or_create_repository;
+mod list_known_projects;
+mod remove_known_project;
+mod load_project_configuration;
+mod publish_local_repository;
+mod rescan_submodules;
+mod save_configuration;
+mod save_workflow;
+mod setup_project;
+mod switch_active_project;

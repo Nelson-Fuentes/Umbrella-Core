@@ -2,7 +2,7 @@ use time::format_description::well_known::Rfc3339;
 
 use super::super::super::domain::{
     entities::{LoginAttempt, Session, User},
-    enums::{ChallengeKind, LoginFailure, ProviderStatus},
+    enums::{ChallengeKind, LoginFailure},
     errors::AuthenticationError,
     events::session_events::SessionEvent,
     value_objects::ProviderDescriptor,
@@ -16,11 +16,6 @@ pub(crate) fn provider(descriptor: ProviderDescriptor) -> ProviderView {
     ProviderView {
         id: descriptor.id.as_str().into(),
         display_name: descriptor.display_name,
-        status: match descriptor.status {
-            ProviderStatus::Enabled => "enabled",
-            ProviderStatus::ComingSoon => "coming_soon",
-        }
-        .into(),
     }
 }
 

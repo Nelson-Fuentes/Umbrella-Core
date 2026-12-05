@@ -3,7 +3,6 @@ use async_trait::async_trait;
 use super::super::{
     entities::{project::Project, project_group::ProjectGroup},
     enums::project_status::ProjectStatus,
-    value_objects::config_item::UmbrellaProjectConfigItem,
 };
 use crate::shared_kernel::{ProjectId, UserId};
 
@@ -29,19 +28,27 @@ pub(crate) struct ProjectPage {
     pub has_more: bool,
 }
 
-pub(crate) struct AddProjectPreview {
-    pub project: Project,
-    pub config_items: Vec<UmbrellaProjectConfigItem>,
-}
-
 #[async_trait]
 pub(crate) trait ProjectRepository: Send + Sync {
-    async fn list_groups(&self, user_id: UserId) -> Result<Vec<ProjectGroup>, ProjectFailureKind>;
+    async fn active_board(&self, scope: &str) -> Result<Option<ProjectId>, ProjectFailureKind>;
 
-    async fn get(&self, id: &ProjectId) -> Result<Option<Project>, ProjectFailureKind>;
+    async fn set_active_board(&self, scope: &str, id: &ProjectId) -> Result<(), ProjectFailureKind>;
+
+    async fn list_groups(
+        &self,
+        umbrella_project_id: &str,
+        user_id: UserId,
+    ) -> Result<Vec<ProjectGroup>, ProjectFailureKind>;
+
+    async fn get(
+        &self,
+        umbrella_project_id: &str,
+        id: &ProjectId,
+    ) -> Result<Option<Project>, ProjectFailureKind>;
 
     async fn list_projects(
         &self,
+        umbrella_project_id: &str,
         group: ProjectStatus,
         cursor: Option<&str>,
         search_term: Option<&str>,
@@ -49,18 +56,28 @@ pub(crate) trait ProjectRepository: Send + Sync {
 
     async fn preview_add_project(
         &self,
+        umbrella_project_id: &str,
         id: &ProjectId,
-    ) -> Result<AddProjectPreview, ProjectFailureKind>;
+    ) -> Result<Project, ProjectFailureKind>;
 
-    async fn add_project(&self, id: &ProjectId) -> Result<Project, ProjectFailureKind>;
+    async fn add_project(
+        &self,
+        umbrella_project_id: &str,
+        id: &ProjectId,
+    ) -> Result<Project, ProjectFailureKind>;
 
     async fn create_project(
         &self,
+        umbrella_project_id: &str,
         title: &str,
         owner: &str,
     ) -> Result<Project, ProjectFailureKind>;
 
-    async fn remove_project(&self, id: &ProjectId) -> Result<Project, ProjectFailureKind>;
+    async fn remove_project(
+        &self,
+        umbrella_project_id: &str,
+        id: &ProjectId,
+    ) -> Result<Project, ProjectFailureKind>;
 }
 
 pub(crate) fn matches_search(title: &str, search_term: Option<&str>) -> bool {

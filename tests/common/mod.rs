@@ -46,7 +46,7 @@ pub(super) fn service(
     (
         AuthenticationService {
             clock: clock.clone(),
-            providers: ProviderRegistry::new(vec![provider]).unwrap(),
+            providers: ProviderRegistry::new(vec![provider]),
             attempts: Default::default(),
             users: Arc::new(MemoryUserRepository::default()),
             sessions: Arc::new(MemorySessionRepository::default()),

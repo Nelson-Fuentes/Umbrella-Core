@@ -1,7 +1,7 @@
 use std::{fs, path::Path};
 use syn::{Path as RustPath, UseTree, visit::Visit};
 
-const MODULES: [&str; 2] = ["authentication", "workspace"];
+const MODULES: [&str; 3] = ["authentication", "project_config", "workspace"];
 
 struct Imports<'a> {
     module: &'a str,

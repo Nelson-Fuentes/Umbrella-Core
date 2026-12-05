@@ -1,6 +1,14 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+#[cfg(any(test, debug_assertions))]
+use crate::authentication::infrastructure::{
+    adapters::github_identity_provider::github_descriptor,
+    fakes::{
+        fake_identity_provider::{FakeIdentityProvider, FakeScenario},
+        memory_secret_store::MemorySecretStore,
+    },
+};
 use crate::authentication::{
     CoreErrorView, LoginPort, SessionPort, SessionQueryPort,
     application::{service::AuthenticationService, services::provider_registry::ProviderRegistry},
@@ -22,15 +30,13 @@ use crate::authentication::{
         },
     },
 };
-#[cfg(any(test, debug_assertions))]
-use crate::authentication::infrastructure::{
-    adapters::github_identity_provider::github_descriptor,
-    fakes::{
-        fake_identity_provider::{FakeIdentityProvider, FakeScenario},
-        memory_secret_store::MemorySecretStore,
-    },
-};
+use crate::project_config::ProjectConfigService;
 use crate::shared_kernel::{Clock, SystemClock};
+#[cfg(any(test, all(debug_assertions, feature = "test-support")))]
+use crate::workspace::infrastructure::{
+    datasources::mock_projects_datasource::MockProjectsDatasource,
+    repositories::mock_project_repository::MockProjectRepository,
+};
 use crate::workspace::{
     ProjectQueryPort,
     application::usecases::ProjectQueries,
@@ -47,11 +53,6 @@ use crate::workspace::{
             sqlite_projects_registry_repository::SqliteProjectsRegistryRepository,
         },
     },
-};
-#[cfg(any(test, all(debug_assertions, feature = "test-support")))]
-use crate::workspace::infrastructure::{
-    datasources::mock_projects_datasource::MockProjectsDatasource,
-    repositories::mock_project_repository::MockProjectRepository,
 };
 
 #[derive(Debug)]
@@ -80,6 +81,7 @@ pub struct CoreConfig {
 pub struct UmbrellaCore {
     auth: Arc<AuthenticationService>,
     workspace: ProjectQueries,
+    project_config: ProjectConfigService,
 }
 
 impl UmbrellaCore {
@@ -127,8 +129,8 @@ impl UmbrellaCore {
             .ok_or(AuthenticationError::Initialization)?;
         JsonFileDatasource::clean_orphans(&data_dir)?;
         let auth = Arc::new(AuthenticationService {
-            clock,
-            providers: ProviderRegistry::new(vec![provider])?,
+            clock: clock.clone(),
+            providers: ProviderRegistry::new(vec![provider]),
             attempts: Default::default(),
             users: Arc::new(JsonUserRepository(JsonFileDatasource(
                 data_dir.join("users.json"),
@@ -169,7 +171,13 @@ impl UmbrellaCore {
             users: Box::new(AuthenticationCurrentUser(auth.clone())),
             projects,
         };
-        Ok(Self { auth, workspace })
+        let project_config = ProjectConfigService::with_clock(&data_dir, auth.clone(), clock)
+            .map_err(|_| AuthenticationError::Initialization)?;
+        Ok(Self {
+            auth,
+            workspace,
+            project_config,
+        })
     }
 
     pub fn login(&self) -> &dyn LoginPort {
@@ -186,6 +194,10 @@ impl UmbrellaCore {
 
     pub fn project_query(&self) -> &dyn ProjectQueryPort {
         &self.workspace
+    }
+
+    pub fn project_config(&self) -> &ProjectConfigService {
+        &self.project_config
     }
 }
 
@@ -318,17 +330,8 @@ mod tests {
             )
             .unwrap();
             let providers = core.login().list_providers().await;
-            assert_eq!(
-                providers
-                    .iter()
-                    .map(|item| (item.id.as_str(), item.status.as_str()))
-                    .collect::<Vec<_>>(),
-                [
-                    ("github", "enabled"),
-                    ("google", "coming_soon"),
-                    ("password", "coming_soon"),
-                ]
-            );
+            assert_eq!(providers.len(), 1);
+            assert_eq!(providers[0].id, "github");
             let challenge = core.login().begin_login("github").await.unwrap();
             assert_eq!(challenge.user_code.as_deref(), Some("TEST-CODE"));
             assert!(challenge.verification_uri.is_none());

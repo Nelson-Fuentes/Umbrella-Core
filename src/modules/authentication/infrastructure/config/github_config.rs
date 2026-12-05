@@ -5,7 +5,7 @@ pub(crate) struct GithubConfig {
 }
 
 impl GithubConfig {
-    pub(crate) const SCOPE: &str = "read:user user:email project read:org";
+    pub(crate) const SCOPE: &str = "read:user user:email project read:org repo";
 
     pub(crate) fn new(client_id: String) -> Self {
         Self {
@@ -14,4 +14,14 @@ impl GithubConfig {
             api_base: "https://api.github.com".into(),
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn requests_repository_scope() {
+    assert!(
+        GithubConfig::SCOPE
+            .split_whitespace()
+            .any(|scope| scope == "repo")
+    );
 }
