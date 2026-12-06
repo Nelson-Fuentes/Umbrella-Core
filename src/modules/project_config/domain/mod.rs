@@ -61,7 +61,7 @@ pub enum ProjectConfigError {
     #[error("No se pudo clonar el repositorio de especificaciones")]
     CloneFailed,
     #[error("No se pudo clonar el repositorio de especificaciones. {0}")]
-    CloneGitFailure(&'static str),
+    CloneGitFailure(String),
     #[error("Se canceló el clonado")]
     CloneCancelled,
 }

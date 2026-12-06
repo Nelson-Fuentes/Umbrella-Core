@@ -1,4 +1,4 @@
-use time::OffsetDateTime;
+use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use super::super::super::domain::entities::{AgentKind, ChatSession};
@@ -15,7 +15,29 @@ impl ChatService {
             .ok_or(ChatError::SessionMissing)
     }
 
+    /// Una sesión vacía es la que nunca recibió un mensaje ni título propio:
+    /// solo se abrió la ventana. Se conserva temporalmente y no se lista.
+    fn is_empty_session(&self, session: &ChatSession) -> Result<bool, ChatError> {
+        Ok(session.title.is_empty() && self.repository.messages(&session.id)?.is_empty())
+    }
+
+    /// Da una hora de gracia a las ventanas nuevas que aún no enviaron mensajes.
+    fn purge_empty_sessions(&self, project: &str) -> Result<(), ChatError> {
+        let cutoff = (OffsetDateTime::now_utc() - Duration::hours(1)).unix_timestamp();
+        let running = self.running.lock().map_err(|_| ChatError::Storage)?;
+        for session in self.repository.sessions(project)? {
+            if session.created_at < cutoff
+                && !running.contains_key(&session.id)
+                && self.is_empty_session(&session)?
+            {
+                self.repository.delete(project, &session.id)?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn create_session(&self, project: &str) -> Result<SessionView, ChatError> {
+        self.purge_empty_sessions(project)?;
         let now = OffsetDateTime::now_utc().unix_timestamp();
         let session = ChatSession {
             id: Uuid::new_v4().to_string(),
@@ -40,16 +62,17 @@ impl ChatService {
     ) -> Result<Vec<SessionView>, ChatError> {
         let search = search.trim().to_lowercase();
         let running = self.running.lock().map_err(|_| ChatError::Storage)?;
-        Ok(self
-            .repository
-            .sessions(project)?
-            .into_iter()
-            .filter(|session| session.title.to_lowercase().contains(&search))
-            .map(|session| {
-                let active = running.contains_key(&session.id);
-                SessionView::from_session(session, active)
-            })
-            .collect())
+        let mut views = Vec::new();
+        for session in self.repository.sessions(project)? {
+            if !session.title.to_lowercase().contains(&search)
+                || self.is_empty_session(&session)?
+            {
+                continue;
+            }
+            let active = running.contains_key(&session.id);
+            views.push(SessionView::from_session(session, active));
+        }
+        Ok(views)
     }
 
     pub fn open_session(&self, project: &str, id: &str) -> Result<SessionDetails, ChatError> {

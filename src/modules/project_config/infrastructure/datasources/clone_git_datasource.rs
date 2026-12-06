@@ -142,7 +142,7 @@ fn clone_into(
     let result = (|| {
         let mut command = clone_command(token);
         command.args(["clone", "--no-recurse-submodules", "--progress", "--", url]).arg(&staging);
-        run_git(command, cancellation)?;
+        run_git(command, cancellation, token)?;
         if submodules {
             update_submodules(&staging, token, true, cancellation)?;
         }
@@ -247,7 +247,7 @@ fn update_submodules(
             ensure_available(&destination)?;
             let mut command = git_at(path, token);
             command.args(["submodule", "update", "--init", "--checkout", "--progress", "--", &module.path]);
-            if let Err(error) = run_git(command, cancellation) {
+            if let Err(error) = run_git(command, cancellation, token) {
                 if staging && destination.is_dir() {
                     fs::remove_dir_all(destination).map_err(|_| ProjectConfigError::LocalGit)?;
                 }
@@ -265,8 +265,8 @@ fn update_submodules(
                 let name = safe_module_name(&module.name, token);
                 let reason = match error {
                     ProjectConfigError::CloneGitFailure(reason) => reason,
-                    ProjectConfigError::CloneDestinationOccupied => "El destino contiene archivos locales o no es seguro.",
-                    _ => "Comprueba la declaración y el commit del submódulo.",
+                    ProjectConfigError::CloneDestinationOccupied => "El destino contiene archivos locales o no es seguro.".to_string(),
+                    _ => "Comprueba la declaración y el commit del submódulo.".to_string(),
                 };
                 cancellation.wait_for_submodule_decision(format!("No se pudo inicializar el submódulo «{name}». {reason}"))?;
             }
@@ -329,7 +329,7 @@ fn sync_configuration(path: &Path, url: &str, token: Option<&str>) -> Result<(),
         let mut fetch = git_at(path, token);
         fetch.args(["fetch", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head",
             "--", url, &format!("HEAD:{reference}")]);
-        run_git(fetch, &cancellation)?;
+        run_git(fetch, &cancellation, token)?;
         let config = git_at(path, None).args(["ls-tree", &reference, "--", ".umbrella/config.json"])
             .stdout(Stdio::piped()).output().map_err(|_| ProjectConfigError::LocalGit)?;
         if !config.status.success()
@@ -340,7 +340,7 @@ fn sync_configuration(path: &Path, url: &str, token: Option<&str>) -> Result<(),
         }
         let mut merge = git_at(path, None);
         merge.args(["merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", &reference]);
-        run_git(merge, &cancellation)?;
+        run_git(merge, &cancellation, token)?;
         has_configuration(path).then_some(()).ok_or(ProjectConfigError::LocalGit)
     })();
     let _ = git_at(path, None).args(["update-ref", "-d", &reference]).output();
@@ -356,6 +356,7 @@ fn git_at(path: &Path, token: Option<&str>) -> Command {
 fn run_git(
     mut command: Command,
     cancellation: &CloneCancellation,
+    token: Option<&str>,
 ) -> Result<(), ProjectConfigError> {
     if cancellation.is_cancelled() {
         return Err(ProjectConfigError::CloneCancelled);
@@ -366,17 +367,22 @@ fn run_git(
         command.process_group(0);
     }
     let mut child = command.spawn().map_err(|_| {
-        ProjectConfigError::CloneGitFailure("No se pudo iniciar Git en esta instalación.")
+        ProjectConfigError::CloneGitFailure("No se pudo iniciar Git en esta instalación.".into())
     })?;
     let stderr = child.stderr.take().map(|stderr| {
         let progress = cancellation.clone();
+        let token = token.map(str::to_owned);
         // Git uses carriage returns for progress. Keep only bounded numeric data.
         std::thread::spawn(move || {
             let mut digits = 0;
             let mut line = Vec::new();
             let mut reason = None;
+            let mut detail: Option<String> = None;
             for byte in BufReader::new(stderr).bytes().map_while(Result::ok) {
                 if matches!(byte, b'\r' | b'\n') {
+                    if line.len() < 4096 {
+                        detail = error_detail(&line, token.as_deref()).or(detail);
+                    }
                     reason = git_failure_reason(&line).or(reason);
                     line.clear();
                 } else if line.len() < 4096 {
@@ -391,17 +397,62 @@ fn run_git(
                     digits = 0;
                 }
             }
-            git_failure_reason(&line).or(reason)
+            if line.len() < 4096 {
+                detail = error_detail(&line, token.as_deref()).or(detail);
+            }
+            (git_failure_reason(&line).or(reason), detail)
         })
     });
     let result = wait_for_git(child, cancellation);
     if result == Err(ProjectConfigError::CloneFailed) {
-        let reason = stderr.and_then(|reader| reader.join().ok()).flatten()
-            .unwrap_or("Git no pudo completar la operación.");
+        let (reason, detail) = stderr.and_then(|reader| reader.join().ok())
+            .unwrap_or((None, None));
+        let reason = reason.unwrap_or("Git no pudo completar la operación.");
         tracing::debug!(sanitized_stderr = reason, "Falló una operación local de Git");
-        return Err(ProjectConfigError::CloneGitFailure(reason));
+        let message = match detail {
+            Some(detail) => format!("{reason} Detalle de Git: {detail}"),
+            None => reason.to_string(),
+        };
+        return Err(ProjectConfigError::CloneGitFailure(message));
     }
     result
+}
+
+/// Última línea de error de Git apta para mostrar: sin credenciales y acotada.
+fn error_detail(line: &[u8], token: Option<&str>) -> Option<String> {
+    let text = String::from_utf8_lossy(line);
+    let lower = text.trim_start().to_ascii_lowercase();
+    if !["fatal:", "error:", "remote:"]
+        .iter().any(|prefix| lower.starts_with(prefix))
+    {
+        return None;
+    }
+    let mut clean: String = text.chars().filter(|ch| !ch.is_control()).collect();
+    let lower = clean.to_ascii_lowercase();
+    if let Some(at) = ["authorization", "bearer ", "basic "]
+        .iter().filter_map(|marker| lower.find(marker)).min()
+    {
+        clean.truncate(at);
+    }
+    // Quita credenciales incrustadas en URL (https://usuario:clave@host).
+    let mut clean = clean.split_whitespace().map(|word| {
+        if let Some(scheme) = word.find("://") {
+            let start = scheme + 3;
+            let authority = word[start..].split(['/', '?', '#']).next().unwrap_or_default();
+            if let Some(at) = authority.rfind('@') {
+                return format!("{}***{}", &word[..start], &word[start + at..]);
+            }
+        }
+        word.to_owned()
+    }).collect::<Vec<_>>().join(" ");
+    if let Some(token) = token.filter(|token| !token.is_empty()) {
+        clean = clean
+            .replace(&STANDARD.encode(format!("x-access-token:{token}")), "***")
+            .replace(&STANDARD.encode(token), "***")
+            .replace(token, "***");
+    }
+    let clean: String = clean.chars().take(220).collect();
+    (!clean.is_empty()).then_some(clean)
 }
 
 fn git_failure_reason(line: &[u8]) -> Option<&'static str> {
@@ -456,6 +507,30 @@ fn wait_for_git(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn git_error_detail_filters_and_redacts_credentials() {
+        let detail = |line: &str| error_detail(line.as_bytes(), Some("sample-token"));
+        assert_eq!(detail("Authorization: Bearer x"), None);
+        assert_eq!(detail("fatal: Authorization: Bearer x").as_deref(), Some("fatal:"));
+        assert_eq!(detail("remote: Bearer x").as_deref(), Some("remote:"));
+        assert_eq!(detail("sample-token"), None);
+        for secret in [
+            "sample-token".to_owned(),
+            STANDARD.encode("sample-token"),
+            STANDARD.encode("x-access-token:sample-token"),
+        ] {
+            assert_eq!(detail(&format!("error: {secret}")).as_deref(), Some("error: ***"));
+        }
+        assert_eq!(
+            detail("fatal: https://user:tok@host/repo@v1").as_deref(),
+            Some("fatal: https://***@host/repo@v1"),
+        );
+        assert_eq!(
+            detail("fatal: https://host/repo@v1").as_deref(),
+            Some("fatal: https://host/repo@v1"),
+        );
+    }
 
     struct Scratch(PathBuf);
 
@@ -533,10 +608,12 @@ mod tests {
         let path = scratch.0.join("destination");
         let missing = scratch.0.join("missing");
         let cancellation = CloneCancellation::default();
-        assert_eq!(
+        assert!(matches!(
             clone_into(&path, missing.to_str().unwrap(), None, false, &cancellation),
-            Err(ProjectConfigError::CloneGitFailure("Git no pudo completar la operación.")),
-        );
+            Err(ProjectConfigError::CloneGitFailure(message))
+                if message.starts_with("Git no pudo completar la operación.")
+                    && message.contains("Detalle de Git:")
+        ));
         cancellation.cancel();
         assert_eq!(
             clone_into(&path, missing.to_str().unwrap(), None, false, &cancellation),
@@ -600,7 +677,7 @@ mod tests {
             .env("GIT_ALLOW_PROTOCOL", "file")
             .args(["clone", "--recurse-submodules", "--"])
             .arg(&source).arg(&destination);
-        run_git(command, &CloneCancellation::default()).unwrap();
+        run_git(command, &CloneCancellation::default(), Some("fake-token")).unwrap();
         assert!(destination.join("scp/readme").is_file());
         assert!(destination.join("ssh/readme").is_file());
     }
@@ -621,7 +698,7 @@ mod tests {
         let mut recursive = clone_command(None);
         recursive.args(["clone", "--recurse-submodules", "--"])
             .arg(&source).arg(scratch.0.join("old-clone"));
-        assert!(run_git(recursive, &CloneCancellation::default()).is_err());
+        assert!(run_git(recursive, &CloneCancellation::default(), None).is_err());
 
         for cancel in [false, true] {
             let destination = scratch.0.join(if cancel { "cancel" } else { "keep" });

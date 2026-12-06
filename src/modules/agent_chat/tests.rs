@@ -360,6 +360,19 @@ async fn isolates_session_management_and_agent_settings() {
         contexts: Default::default(),
     };
     let room = service.create_session("project").unwrap();
+    let mut old = service.repository.sessions("project").unwrap()[0].clone();
+    old.id = "old-empty".into();
+    old.created_at -= 7200;
+    old.updated_at = old.created_at;
+    service.repository.create(&old).unwrap();
+    let other = service.create_session("project").unwrap();
+    assert!(service.open_session("project", &room.id).is_ok());
+    assert!(service.open_session("project", &other.id).is_ok());
+    assert!(matches!(
+        service.open_session("project", &old.id),
+        Err(ChatError::SessionMissing)
+    ));
+    assert!(service.list_sessions("project", "").unwrap().is_empty());
     service
         .rename_session("project", &room.id, "  Mi paraguas ")
         .unwrap();
