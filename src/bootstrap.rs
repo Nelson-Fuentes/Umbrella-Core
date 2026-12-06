@@ -82,6 +82,7 @@ pub struct UmbrellaCore {
     auth: Arc<AuthenticationService>,
     workspace: ProjectQueries,
     project_config: ProjectConfigService,
+    agent_chat: Result<crate::agent_chat::ChatService, crate::agent_chat::ChatError>,
 }
 
 impl UmbrellaCore {
@@ -177,6 +178,7 @@ impl UmbrellaCore {
             auth,
             workspace,
             project_config,
+            agent_chat: crate::agent_chat::ChatService::open(&data_dir),
         })
     }
 
@@ -198,6 +200,10 @@ impl UmbrellaCore {
 
     pub fn project_config(&self) -> &ProjectConfigService {
         &self.project_config
+    }
+
+    pub fn agent_chat(&self) -> Result<&crate::agent_chat::ChatService, crate::agent_chat::ChatError> {
+        self.agent_chat.as_ref().map_err(|error| *error)
     }
 }
 

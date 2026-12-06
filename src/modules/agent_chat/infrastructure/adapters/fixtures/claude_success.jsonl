@@ -1,0 +1,8 @@
+{"type":"system","subtype":"hook_started","session_id":"00000000-0000-4000-8000-000000000001"}
+{"type":"system","subtype":"hook_response","session_id":"00000000-0000-4000-8000-000000000001"}
+{"type":"system","subtype":"init","session_id":"00000000-0000-4000-8000-000000000001"}
+{"type":"system","subtype":"status","session_id":"00000000-0000-4000-8000-000000000001"}
+{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"OK"}}}
+{"type":"assistant","error":null,"message":{"model":"claude-haiku-5-5","content":[{"type":"text","text":"OK"}]}}
+{"type":"system","subtype":"post_turn_summary","session_id":"00000000-0000-4000-8000-000000000001"}
+{"type":"result","subtype":"success","is_error":false,"result":"OK","terminal_reason":"completed","permission_denials":[]}

@@ -55,6 +55,30 @@ impl LocalGitAdapter {
 
 #[async_trait]
 impl LocalGitPort for LocalGitAdapter {
+    async fn current_branch(&self, path: &Path) -> Option<String> {
+        let path = path.to_path_buf();
+        tokio::task::spawn_blocking(move || {
+            // Explicit metadata path also handles gitfiles and prevents discovery in a parent.
+            let output = GitCliDatasource
+                .run(
+                    &path,
+                    &["--git-dir=.git", "symbolic-ref", "--quiet", "HEAD"],
+                )
+                .ok()?;
+            if !output.status.success() {
+                return None;
+            }
+            let branch = std::str::from_utf8(&output.stdout)
+                .ok()?
+                .trim_end_matches(['\r', '\n'])
+                .strip_prefix("refs/heads/")?;
+            (!branch.is_empty() && !branch.contains(['\r', '\n'])).then(|| branch.to_owned())
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+
     async fn inspect_clone_destination(
         &self,
         parent: String,
@@ -64,7 +88,9 @@ impl LocalGitPort for LocalGitAdapter {
     ) -> Result<CloneDestination, ProjectConfigError> {
         tokio::task::spawn_blocking(move || {
             clone_git_datasource::inspect(&parent, &folder, &owner, &repository)
-        }).await.map_err(|_| ProjectConfigError::LocalGit)?
+        })
+        .await
+        .map_err(|_| ProjectConfigError::LocalGit)?
     }
 
     async fn clone_repository(
@@ -77,27 +103,48 @@ impl LocalGitPort for LocalGitAdapter {
         reuse_existing: bool,
         cancellation: CloneCancellation,
     ) -> Result<String, ProjectConfigError> {
-        tokio::task::spawn_blocking(move || clone_git_datasource::clone_github(
-            &parent, &folder, &repository.owner, &repository.name, &token, submodules, reuse_existing, &cancellation,
-        )).await.map_err(|_| ProjectConfigError::CloneFailed)?
+        tokio::task::spawn_blocking(move || {
+            clone_git_datasource::clone_github(
+                &parent,
+                &folder,
+                &repository.owner,
+                &repository.name,
+                &token,
+                submodules,
+                reuse_existing,
+                &cancellation,
+            )
+        })
+        .await
+        .map_err(|_| ProjectConfigError::CloneFailed)?
     }
 
     fn has_local_configuration(&self, path: &str) -> bool {
-        self.root(Path::new(path)).ok().flatten().is_some_and(|root| {
-            clone_git_datasource::has_configuration(Path::new(&root))
-        })
+        self.root(Path::new(path))
+            .ok()
+            .flatten()
+            .is_some_and(|root| clone_git_datasource::has_configuration(Path::new(&root)))
     }
 
     async fn sync_missing_configuration(
-        &self, path: String, repository: RepositoryRef, token: String,
+        &self,
+        path: String,
+        repository: RepositoryRef,
+        token: String,
     ) -> Result<(), ProjectConfigError> {
         tokio::task::spawn_blocking(move || {
-            let root = LocalGitAdapter(GitCliDatasource).root(Path::new(&path))?
+            let root = LocalGitAdapter(GitCliDatasource)
+                .root(Path::new(&path))?
                 .ok_or(ProjectConfigError::LocalGit)?;
             clone_git_datasource::sync_missing_configuration(
-                Path::new(&root), &repository.owner, &repository.name, &token,
+                Path::new(&root),
+                &repository.owner,
+                &repository.name,
+                &token,
             )
-        }).await.map_err(|_| ProjectConfigError::LocalGit)?
+        })
+        .await
+        .map_err(|_| ProjectConfigError::LocalGit)?
     }
 
     fn inspect(&self, path: &str) -> Result<LocalRepository, ProjectConfigError> {
@@ -137,7 +184,8 @@ impl LocalGitPort for LocalGitAdapter {
         let manifest = Path::new(&root).join(".gitmodules");
         match std::fs::symlink_metadata(&manifest) {
             Ok(metadata) if metadata.is_file() => std::fs::read_to_string(manifest)
-                .map(Some).map_err(|_| ProjectConfigError::LocalGit),
+                .map(Some)
+                .map_err(|_| ProjectConfigError::LocalGit),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
             _ => Err(ProjectConfigError::LocalGit),
         }
@@ -189,6 +237,29 @@ impl LocalGitPort for LocalGitAdapter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn reads_symbolic_head_and_reports_detached_or_missing_metadata() {
+        let path = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let git = path.join("metadata");
+        std::fs::create_dir_all(git.join("objects")).unwrap();
+        std::fs::create_dir_all(git.join("refs/heads")).unwrap();
+        let adapter = LocalGitAdapter(GitCliDatasource);
+        assert_eq!(adapter.current_branch(&path).await, None);
+        std::fs::write(path.join(".git"), "gitdir: metadata\n").unwrap();
+        std::fs::write(git.join("HEAD"), "ref: refs/heads/feature/chat\n").unwrap();
+        assert_eq!(
+            adapter.current_branch(&path).await.as_deref(),
+            Some("feature/chat")
+        );
+        std::fs::write(
+            git.join("HEAD"),
+            "1111111111111111111111111111111111111111\n",
+        )
+        .unwrap();
+        assert_eq!(adapter.current_branch(&path).await, None);
+        std::fs::remove_dir_all(path).unwrap();
+    }
 
     #[test]
     fn recognizes_only_github_repository_origins() {

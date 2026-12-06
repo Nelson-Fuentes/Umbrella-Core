@@ -1,7 +1,13 @@
 use std::{fs, path::Path};
 use syn::{Path as RustPath, UseTree, visit::Visit};
 
-const MODULES: [&str; 3] = ["authentication", "project_config", "workspace"];
+const MODULES: [&str; 5] = [
+    "agent_chat",
+    "authentication",
+    "project_config",
+    "terminal",
+    "workspace",
+];
 
 struct Imports<'a> {
     module: &'a str,
@@ -17,6 +23,8 @@ impl Imports<'_> {
                 "reqwest",
                 "keyring",
                 "serde_json",
+                "rusqlite",
+                "portable_pty",
                 "directories",
                 "tokio",
                 "async_std",
@@ -26,9 +34,15 @@ impl Imports<'_> {
             ]
             .into_iter()
             .any(contains),
-            Some("application") => ["infrastructure", "reqwest", "keyring"]
-                .into_iter()
-                .any(contains),
+            Some("application") => [
+                "infrastructure",
+                "reqwest",
+                "keyring",
+                "rusqlite",
+                "portable_pty",
+            ]
+            .into_iter()
+            .any(contains),
             _ => false,
         };
         let cross_module = MODULES

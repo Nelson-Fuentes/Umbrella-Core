@@ -52,7 +52,11 @@ impl CloneCancellation {
             return Err(ProjectConfigError::CloneCancelled);
         }
         *message_slot = Some(message);
-        drop(decision.wait_while(message_slot, |message| message.is_some()).unwrap());
+        drop(
+            decision
+                .wait_while(message_slot, |message| message.is_some())
+                .unwrap(),
+        );
         if self.is_cancelled() {
             return Err(ProjectConfigError::CloneCancelled);
         }
@@ -75,6 +79,10 @@ pub struct LocalRepository {
 
 #[async_trait]
 pub trait LocalGitPort: Send + Sync {
+    async fn current_branch(&self, _path: &std::path::Path) -> Option<String> {
+        None
+    }
+
     async fn inspect_clone_destination(
         &self,
         _parent: String,

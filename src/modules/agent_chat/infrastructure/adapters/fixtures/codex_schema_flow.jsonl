@@ -1,0 +1,6 @@
+{"method":"model/rerouted","params":{"threadId":"demo","turnId":"turn","fromModel":"elegido","toModel":"otro","reason":"highRiskCyberActivity"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"demo","turnId":"turn","itemId":"m1","delta":"paraguas"}}
+{"id":17,"method":"item/commandExecution/requestApproval","params":{"threadId":"demo","turnId":"turn","itemId":"c1"}}
+{"method":"item/completed","params":{"threadId":"demo","turnId":"turn","completedAtMs":1000,"item":{"type":"commandExecution","id":"c1","command":"pwd","status":"declined"}}}
+{"method":"thread/tokenUsage/updated","params":{"threadId":"demo","turnId":"turn","tokenUsage":{"last":{"totalTokens":512},"modelContextWindow":1000}}}
+{"method":"turn/completed","params":{"threadId":"demo","turn":{"id":"turn","status":"completed","error":null}}}

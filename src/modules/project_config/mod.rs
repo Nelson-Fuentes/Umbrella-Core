@@ -12,7 +12,17 @@ pub use domain::{
     ports::local_git_port::{CloneCancellation, CloneDestination},
     value_objects::repository_ref::RepositoryOrigin,
 };
-use std::{path::Path, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+/// Local project selected in Umbrella. Reading this view requires no remote access.
+pub struct ActiveSpecsRepository {
+    pub project_id: String,
+    pub project_name: String,
+    pub path: Option<PathBuf>,
+}
 
 use crate::{
     authentication::SessionQueryPort,
@@ -32,6 +42,31 @@ use infrastructure::{
 };
 
 impl ProjectConfigService {
+    pub async fn active_specs_branch(&self, project_id: &str) -> Option<String> {
+        let project = self.active_specs_repository().ok()??;
+        if project.project_id != project_id {
+            return None;
+        }
+        self.local.current_branch(project.path.as_deref()?).await
+    }
+
+    pub fn active_specs_repository(
+        &self,
+    ) -> Result<Option<ActiveSpecsRepository>, ProjectConfigError> {
+        Ok(self
+            .registry
+            .list()?
+            .into_iter()
+            .find(|project| project.is_active)
+            .map(|project| ActiveSpecsRepository {
+                project_id: project.id,
+                project_name: project.name,
+                path: project.local_path.map(PathBuf::from).filter(|path| {
+                    path.is_absolute() && path.is_dir() && path.join(".git").exists()
+                }),
+            }))
+    }
+
     /// Opens the local index and uses the supplied session for GitHub requests.
     /// OAuth sessions need repository scopes for creation and Contents writes.
     pub fn open(
