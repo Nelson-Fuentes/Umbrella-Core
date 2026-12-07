@@ -1,13 +1,11 @@
-use super::super::super::domain::{
-    enums::project_status::ProjectStatus,
-    errors::WorkspaceError,
-};
+use super::super::super::domain::{enums::project_status::ProjectStatus, errors::WorkspaceError};
 use super::super::dto::{ProjectPageView, mappers::project_view};
 use super::ProjectQueries;
 
 impl ProjectQueries {
     pub(super) async fn list_project_page(
         &self,
+        umbrella_project_id: &str,
         group: &str,
         cursor: Option<&str>,
         search_term: Option<&str>,
@@ -23,7 +21,10 @@ impl ProjectQueries {
             _ => return Err(WorkspaceError::InvalidData),
         };
         let search_term = search_term.map(str::trim).filter(|term| !term.is_empty());
-        let page = self.projects.list_projects(group, cursor, search_term).await?;
+        let page = self
+            .projects
+            .list_projects(umbrella_project_id, group, cursor, search_term)
+            .await?;
         let items = page
             .items
             .into_iter()

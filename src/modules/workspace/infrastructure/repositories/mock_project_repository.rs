@@ -4,9 +4,8 @@ use super::super::super::domain::{
     entities::{project::Project, project_group::ProjectGroup},
     enums::project_status::ProjectStatus,
     repositories::project_repository::{
-        AddProjectPreview, ProjectFailureKind, ProjectPage, ProjectRepository, matches_search,
+        ProjectFailureKind, ProjectPage, ProjectRepository, matches_search,
     },
-    value_objects::config_item::UmbrellaProjectConfigItem,
 };
 use super::super::datasources::mock_projects_datasource::MockProjectsDatasource;
 use crate::shared_kernel::{ProjectId, UserId};
@@ -15,12 +14,27 @@ pub(crate) struct MockProjectRepository(pub MockProjectsDatasource);
 
 #[async_trait]
 impl ProjectRepository for MockProjectRepository {
-    async fn list_groups(&self, _: UserId) -> Result<Vec<ProjectGroup>, ProjectFailureKind> {
+    async fn active_board(&self, _: &str) -> Result<Option<ProjectId>, ProjectFailureKind> {
+        Ok(None)
+    }
+
+    async fn set_active_board(&self, _: &str, _: &ProjectId) -> Result<(), ProjectFailureKind> {
+        Err(ProjectFailureKind::NotFound)
+    }
+
+    async fn list_groups(
+        &self,
+        _: &str,
+        _: UserId,
+    ) -> Result<Vec<ProjectGroup>, ProjectFailureKind> {
         Ok(self.0.0.clone())
     }
 
-    async fn get(&self, id: &ProjectId) -> Result<Option<Project>, ProjectFailureKind> {
-        Ok(self.0.0.iter()
+    async fn get(&self, _: &str, id: &ProjectId) -> Result<Option<Project>, ProjectFailureKind> {
+        Ok(self
+            .0
+            .0
+            .iter()
             .flat_map(|group| &group.projects)
             .find(|project| &project.node_id == id)
             .cloned())
@@ -28,6 +42,7 @@ impl ProjectRepository for MockProjectRepository {
 
     async fn list_projects(
         &self,
+        _: &str,
         status: ProjectStatus,
         cursor: Option<&str>,
         search_term: Option<&str>,
@@ -37,7 +52,10 @@ impl ProjectRepository for MockProjectRepository {
         }
 
         Ok(ProjectPage {
-            items: self.0.0.iter()
+            items: self
+                .0
+                .0
+                .iter()
                 .flat_map(|group| &group.projects)
                 .filter(|project| {
                     project.status == status && matches_search(&project.title, search_term)
@@ -51,24 +69,28 @@ impl ProjectRepository for MockProjectRepository {
 
     async fn preview_add_project(
         &self,
+        umbrella_project_id: &str,
         id: &ProjectId,
-    ) -> Result<AddProjectPreview, ProjectFailureKind> {
-        let project = self.get(id).await?.ok_or(ProjectFailureKind::NotFound)?;
-        Ok(AddProjectPreview {
-            project,
-            config_items: UmbrellaProjectConfigItem::mock_checklist(false),
-        })
+    ) -> Result<Project, ProjectFailureKind> {
+        self.get(umbrella_project_id, id)
+            .await?
+            .ok_or(ProjectFailureKind::NotFound)
     }
 
-    async fn add_project(&self, _: &ProjectId) -> Result<Project, ProjectFailureKind> {
+    async fn add_project(&self, _: &str, _: &ProjectId) -> Result<Project, ProjectFailureKind> {
         Err(ProjectFailureKind::InvalidData)
     }
 
-    async fn create_project(&self, _: &str, _: &str) -> Result<Project, ProjectFailureKind> {
+    async fn create_project(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+    ) -> Result<Project, ProjectFailureKind> {
         Err(ProjectFailureKind::InvalidData)
     }
 
-    async fn remove_project(&self, _: &ProjectId) -> Result<Project, ProjectFailureKind> {
+    async fn remove_project(&self, _: &str, _: &ProjectId) -> Result<Project, ProjectFailureKind> {
         Err(ProjectFailureKind::InvalidData)
     }
 }

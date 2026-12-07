@@ -22,15 +22,15 @@ async fn projects_require_a_session_and_preserve_mock_order_and_empty_variant() 
         .unwrap();
         let query = core.project_query();
         assert_eq!(
-            query.remove_project("missing").await.unwrap_err().code,
+            query.remove_project("", "missing").await.unwrap_err().code,
             "unauthenticated"
         );
         assert_eq!(
-            query.get_project("missing").await.unwrap_err().code,
+            query.get_project("", "missing").await.unwrap_err().code,
             "unauthenticated"
         );
         assert_eq!(
-            query.list_project_groups().await.unwrap_err().code,
+            query.list_project_groups("").await.unwrap_err().code,
             "unauthenticated"
         );
         let challenge = core.login().begin_login("github").await.unwrap();
@@ -42,14 +42,14 @@ async fn projects_require_a_session_and_preserve_mock_order_and_empty_variant() 
                 .unwrap(),
             PollOutcomeView::Authenticated { .. }
         ));
-        let groups = query.list_project_groups().await.unwrap();
+        let groups = query.list_project_groups("").await.unwrap();
         for id in ["missing", ""] {
-            assert_eq!(query.get_project(id).await.unwrap_err().code, "not_found");
+            assert_eq!(query.get_project("", id).await.unwrap_err().code, "not_found");
         }
         assert_eq!(groups.is_empty(), empty);
         if !empty {
             let listed = &groups[0].projects[0];
-            let detail = query.get_project(&listed.id).await.unwrap();
+            let detail = query.get_project("", &listed.id).await.unwrap();
             assert_eq!(detail.id, listed.id);
             assert_eq!(detail.description, listed.description);
             assert_eq!(detail.name, listed.name);
@@ -66,7 +66,7 @@ async fn projects_require_a_session_and_preserve_mock_order_and_empty_variant() 
         }
         core.sessions().logout().await.unwrap();
         assert_eq!(
-            query.list_project_groups().await.unwrap_err().code,
+            query.list_project_groups("").await.unwrap_err().code,
             "unauthenticated"
         );
         std::fs::remove_dir_all(data).unwrap();

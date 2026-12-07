@@ -14,21 +14,35 @@ pub(crate) struct RegistryEntry {
     pub project: Project,
 }
 
-pub(crate) struct RegistryPage {
-    pub entries: Vec<RegistryEntry>,
-    pub next_cursor: Option<String>,
-}
-
 #[async_trait]
 pub(crate) trait ProjectsRegistryRepository: Send + Sync {
-    async fn find(&self, id: &ProjectId) -> Result<Option<RegistryEntry>, ProjectFailureKind>;
+    async fn has_repository_association(&self, _: &ProjectId) -> Result<bool, ProjectFailureKind> {
+        Ok(false)
+    }
 
-    async fn list_added(&self, cursor: Option<&str>) -> Result<RegistryPage, ProjectFailureKind>;
+    async fn associated_projects(
+        &self,
+        _: &str,
+        _: Option<&str>,
+    ) -> Result<Vec<ProjectId>, ProjectFailureKind> {
+        Ok(Vec::new())
+    }
+
+    async fn active_board(&self, scope: &str) -> Result<Option<ProjectId>, ProjectFailureKind>;
+
+    async fn set_active_board(&self, scope: &str, id: &ProjectId) -> Result<(), ProjectFailureKind>;
+
+    async fn find(
+        &self,
+        umbrella_project_id: &str,
+        id: &ProjectId,
+    ) -> Result<Option<RegistryEntry>, ProjectFailureKind>;
 
     /// La lectura y la escritura se realizan en una sola transacción.
     /// Repetir la última operación devuelve la fila vigente.
     async fn apply(
         &self,
+        umbrella_project_id: &str,
         id: &ProjectId,
         operation: RegistryOperation,
         project: Option<Project>,

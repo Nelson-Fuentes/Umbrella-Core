@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use super::super::super::domain::{
     entities::{LoginAttempt, ProviderIdentity},
-    enums::{LoginFailure, PollOutcome, ProviderStatus, Validity},
+    enums::{LoginFailure, PollOutcome, Validity},
     errors::AuthenticationError,
     ports::identity_provider_port::{IdentityProviderPort, ProviderChallenge},
     value_objects::{ProviderDescriptor, UserProfile},
@@ -50,7 +50,6 @@ pub(crate) fn github_descriptor() -> Result<ProviderDescriptor, AuthenticationEr
     Ok(ProviderDescriptor {
         id: ProviderId::new("github").map_err(|_| AuthenticationError::Initialization)?,
         display_name: "GitHub".into(),
-        status: ProviderStatus::Enabled,
     })
 }
 

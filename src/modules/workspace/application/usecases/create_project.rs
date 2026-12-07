@@ -5,6 +5,7 @@ use super::ProjectQueries;
 impl ProjectQueries {
     pub(super) async fn create_new_project(
         &self,
+        umbrella_project_id: &str,
         title: &str,
         owner: &str,
     ) -> Result<ProjectView, WorkspaceError> {
@@ -13,6 +14,10 @@ impl ProjectQueries {
             .await
             .ok_or(WorkspaceError::Unauthenticated)?;
 
-        project_view(self.projects.create_project(title, owner).await?)
+        project_view(
+            self.projects
+                .create_project(umbrella_project_id, title, owner)
+                .await?,
+        )
     }
 }

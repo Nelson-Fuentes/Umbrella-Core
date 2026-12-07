@@ -6,6 +6,7 @@ use crate::shared_kernel::ProjectId;
 
 #[derive(Clone, Debug)]
 pub(crate) struct UmbrellaProjectRecord {
+    pub umbrella_project_id: String,
     pub project_node_id: ProjectId,
     pub added_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,
