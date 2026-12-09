@@ -1,4 +1,4 @@
-use std::{path::Path, sync::Mutex};
+use std::{fs, path::{Path, PathBuf}, sync::Mutex};
 
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -8,19 +8,23 @@ use super::super::super::domain::{
         ResponseDetails, ResponseStatus,
     },
     ports::UsageReading,
-    repositories::{ChatRepository, StorageError},
+    repositories::{ChatRepository, SnapshotCapture, StorageError},
+    session_changes::{ChangeObservation, ChangeSet, SessionBaseline, Snapshot, VersionReader},
 };
 
-pub struct SqliteChatRepository(Mutex<Connection>);
+use super::session_snapshots;
+
+pub struct SqliteChatRepository(Mutex<Connection>, PathBuf);
 
 impl SqliteChatRepository {
     pub fn open(data_dir: &Path) -> Result<Self, StorageError> {
         Self::initialize(
             Connection::open(data_dir.join("agent_chat.sqlite3")).map_err(|_| StorageError)?,
+            data_dir.to_path_buf(),
         )
     }
 
-    fn initialize(connection: Connection) -> Result<Self, StorageError> {
+    fn initialize(connection: Connection, data_dir: PathBuf) -> Result<Self, StorageError> {
         connection
             .execute_batch(
                 "PRAGMA foreign_keys = ON;
@@ -31,6 +35,15 @@ impl SqliteChatRepository {
                      created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
                  );
                  CREATE INDEX IF NOT EXISTS sessions_by_project ON sessions(project_id);
+                 CREATE TABLE IF NOT EXISTS session_baselines (
+                     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+                     turn TEXT NOT NULL, snapshot TEXT NOT NULL,
+                     PRIMARY KEY(session_id, turn)
+                 );
+                 CREATE TABLE IF NOT EXISTS session_changes (
+                     session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+                     changes TEXT NOT NULL
+                 );
                  CREATE TABLE IF NOT EXISTS messages (
                      id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
                      seq INTEGER NOT NULL, role TEXT NOT NULL, text TEXT NOT NULL,
@@ -63,7 +76,7 @@ impl SqliteChatRepository {
                  );",
             )
             .map_err(|_| StorageError)?;
-        Ok(Self(Mutex::new(connection)))
+        Ok(Self(Mutex::new(connection), data_dir))
     }
 }
 
@@ -75,6 +88,46 @@ fn label(value: impl serde::Serialize) -> Result<String, StorageError> {
 }
 
 impl ChatRepository for SqliteChatRepository {
+    fn observe_changes(&self, root: &Path) -> Option<Box<dyn ChangeObservation>> {
+        session_snapshots::observe(root).map(|watch| Box::new(watch) as _)
+    }
+    fn snapshot_capture(&self, id: &str, root: &Path) -> SnapshotCapture {
+        let root = root.to_path_buf();
+        let copies = session_snapshots::directory(&self.1, id);
+        let mut capture = session_snapshots::Capture::default();
+        Box::new(move || {
+            capture.snapshot(&root, &copies).map_err(|error| {
+                tracing::warn!(%error, "Could not capture chat changes");
+                StorageError
+            })
+        })
+    }
+
+    fn save_baseline(&self, id: &str, turn: &str, snapshot: &Snapshot) -> Result<(), StorageError> {
+        let json = serde_json::to_string(snapshot).map_err(|_| StorageError)?;
+        self.execute("INSERT INTO session_baselines VALUES (?,?,?)", params![id, turn, json])?;
+        Ok(())
+    }
+
+    fn changes(&self, id: &str) -> Result<ChangeSet, StorageError> {
+        Ok(self.rows("SELECT changes FROM session_changes WHERE session_id=?", [id])?
+            .pop().unwrap_or_default())
+    }
+
+    fn save_changes(&self, id: &str, changes: &ChangeSet) -> Result<(), StorageError> {
+        let json = serde_json::to_string(changes).map_err(|_| StorageError)?;
+        self.execute("INSERT INTO session_changes VALUES (?,?) ON CONFLICT(session_id) DO UPDATE SET changes=excluded.changes", params![id, json])?;
+        Ok(())
+    }
+
+    fn open_version(&self, id: &str, version: &SessionBaseline) -> Result<Box<dyn VersionReader>, StorageError> {
+        if version.hash.len() != 64 || !version.hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(StorageError);
+        }
+        fs::File::open(session_snapshots::directory(&self.1, id).join(&version.hash))
+            .map(|file| Box::new(file) as Box<dyn VersionReader>).map_err(|_| StorageError)
+    }
+
     fn response_details(&self, id: &str) -> Result<ResponseDetails, StorageError> {
         Ok(self
             .rows(
@@ -125,10 +178,31 @@ impl ChatRepository for SqliteChatRepository {
     }
 
     fn delete(&self, project_id: &str, id: &str) -> Result<bool, StorageError> {
-        Ok(self.execute(
+        let mut connection = self.0.lock().map_err(|_| StorageError)?;
+        let transaction = connection.transaction().map_err(|_| StorageError)?;
+        let deleted = transaction.execute(
             "DELETE FROM sessions WHERE project_id=? AND id=?",
             [project_id, id],
-        )? == 1)
+        ).map_err(|_| StorageError)?;
+        if deleted == 0 { return Ok(false); }
+
+        let versions = session_snapshots::directory(&self.1, id);
+        let deleted_versions = versions.with_extension(uuid::Uuid::new_v4().to_string());
+        let moved = match fs::rename(&versions, &deleted_versions) {
+            Ok(()) => true,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+            Err(_) => return Err(StorageError),
+        };
+        if transaction.commit().is_err() {
+            if moved && let Err(error) = fs::rename(&deleted_versions, &versions) {
+                tracing::error!(%error, "Could not restore chat snapshots after session deletion failed");
+            }
+            return Err(StorageError);
+        }
+        if moved && let Err(error) = fs::remove_dir_all(deleted_versions) {
+            tracing::warn!(%error, "Could not remove deleted session snapshots");
+        }
+        Ok(true)
     }
 
     fn messages(&self, id: &str) -> Result<Vec<Message>, StorageError> {
@@ -376,7 +450,7 @@ mod tests {
 
     #[test]
     fn recovers_partial_text_and_cascades_session_data() {
-        let repo = SqliteChatRepository::initialize(Connection::open_in_memory().unwrap()).unwrap();
+        let repo = SqliteChatRepository::initialize(Connection::open_in_memory().unwrap(), PathBuf::new()).unwrap();
         repo.0.lock().unwrap().execute_batch(
             "INSERT INTO sessions VALUES ('s', 'p', 'title', 'claude_code', '', NULL, NULL, NULL, 1, 1);
              INSERT INTO native_refs VALUES ('s', 'claude_code', 'native', 'm', 1);

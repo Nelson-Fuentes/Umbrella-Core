@@ -5,6 +5,7 @@ use super::super::{
     enums::SchemaCompatibilityStatus,
     value_objects::{
         recognized_submodule::RecognizedSubmodule, repository_ref::RepositoryRef,
+        vault_configuration::VaultConfig,
         workflow_config::WorkflowConfig,
     },
 };
@@ -16,6 +17,8 @@ pub struct ProjectConfiguration {
     pub schema_version: u32,
     pub specs_repository: RepositoryRef,
     pub vault_repository: Option<RepositoryRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vault: Option<VaultConfig>,
     pub submodules: Vec<RecognizedSubmodule>,
     pub workflow: WorkflowConfig,
     #[serde(with = "time::serde::rfc3339")]

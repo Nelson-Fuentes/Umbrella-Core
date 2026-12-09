@@ -1,0 +1,15 @@
+pub(crate) mod link_rule_files;
+pub(crate) mod link_vault;
+pub(crate) mod unlink_vault;
+pub(crate) mod propose_rules_merge;
+pub(crate) mod save_rules;
+pub(crate) mod scan_structure;
+pub(crate) mod start_rules_chat;
+pub(crate) mod note_workflow;
+pub(crate) mod start_feed;
+pub(crate) mod list_notes;
+pub(crate) mod approve_notes;
+pub(crate) mod undo_last_approval;
+pub(crate) mod commit_vault;
+mod apply_template;
+pub(crate) mod session_draft_notes;

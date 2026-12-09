@@ -5,7 +5,8 @@ use std::path::PathBuf;
 
 #[test]
 fn adapters_pass_only_the_expected_arguments_and_fields() {
-    let request = TurnRequest {
+    let mut request = TurnRequest {
+        full_access: false,
         cwd: PathBuf::from("/tmp/project"),
         native_ref: None,
         model: Some("model".into()),
@@ -27,6 +28,16 @@ fn adapters_pass_only_the_expected_arguments_and_fields() {
             "new",
         ]
     );
+    assert_eq!(antigravity::turn_arguments(&request), antigravity::STREAM_ARGS);
+    request.full_access = true;
+    assert!(
+        claude_code::arguments(&request, "new").contains(&"--dangerously-skip-permissions")
+    );
+    assert!(antigravity::turn_arguments(&request).contains(&"--dangerously-skip-permissions"));
+    let (granted, _) = codex::start_params(&request);
+    assert_eq!(granted["sandbox"], "danger-full-access");
+    assert_eq!(granted["approvalPolicy"], "never");
+    request.full_access = false;
     assert_eq!(codex::ARGS, &["app-server"]);
     let (thread, turn) = codex::start_params(&request);
     let keys = |value: Value| {

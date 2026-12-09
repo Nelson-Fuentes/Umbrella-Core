@@ -167,11 +167,19 @@ fn workflow(name: &str) -> Vec<WorkflowStatusInput> {
 }
 
 fn service(version: u32) -> (ProjectConfigService, Arc<Mutex<Vec<ProjectConfiguration>>>) {
+    service_with_vault(version, None)
+}
+
+fn service_with_vault(
+    version: u32,
+    vault: Option<super::VaultConfig>,
+) -> (ProjectConfigService, Arc<Mutex<Vec<ProjectConfiguration>>>) {
     let writes = Arc::new(Mutex::new(Vec::new()));
     let service = ProjectConfigService {
         registry: Box::new(SqliteKnownProjectsRepository::open(Path::new(":memory:")).unwrap()),
         remote: Box::new(Remote {
             original: ProjectConfiguration {
+                vault,
                 schema_version: version,
                 specs_repository: repository("specs"),
                 vault_repository: None,
@@ -203,6 +211,28 @@ fn service(version: u32) -> (ProjectConfigService, Arc<Mutex<Vec<ProjectConfigur
         })
         .unwrap();
     (service, writes)
+}
+
+#[tokio::test]
+async fn saving_configuration_preserves_the_vault_block() {
+    let vault = super::VaultConfig {
+        managed_submodule: Some(false),
+        mode: super::VaultMode::Submodule,
+        origin: super::VaultOrigin::Existing,
+        location: "vault/wiki".into(),
+        rules_path: Some("REGLAS.md".into()),
+        estructura_detectada: None,
+    };
+    let (service, writes) = service_with_vault(CURRENT_CONFIG_SCHEMA_VERSION, Some(vault.clone()));
+    let saved = service.save_configuration("test-project", ConfigurationDraft {
+        vault_repository: None,
+        submodules: vec![],
+        workflow: workflow("Edited"),
+    }).await.unwrap().configuration.unwrap();
+    let view = saved.vault.unwrap();
+    assert!(view.submodule);
+    assert_eq!(view.location, "vault/wiki");
+    assert_eq!(writes.lock().unwrap()[0].vault.as_ref(), Some(&vault));
 }
 
 #[tokio::test]

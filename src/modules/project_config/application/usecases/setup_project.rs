@@ -191,6 +191,7 @@ impl ProjectConfigService {
             schema_version: CURRENT_CONFIG_SCHEMA_VERSION,
             specs_repository: specs,
             vault_repository: None,
+            vault: None,
             submodules: Vec::new(),
             workflow: default_workflow(),
             updated_at: self.clock.now(),

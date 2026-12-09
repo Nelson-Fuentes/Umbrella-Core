@@ -14,6 +14,7 @@ use super::super::{
     ChatError, ChatEvent, ChatEventKind, ChatService, ChatStatus, Selection, SendMessage,
     services::context_handoff,
 };
+use super::session_changes::TurnChanges;
 
 pub(super) struct ResponseGuard<'a> {
     service: &'a ChatService,
@@ -149,6 +150,7 @@ impl ChatService {
             effort: selection.effort,
             text,
             attachments,
+            full_access: true,
         };
         let mut user = Message {
             id: Uuid::new_v4().to_string(),
@@ -190,6 +192,7 @@ impl ChatService {
             return Err(error.into());
         }
         request.attachments.extend(staged);
+        let mut changes = TurnChanges::start(self.repository.clone(), session_id, &response.id, &cwd).await;
         publish(ChatEventKind::ResponseStarted);
         publish(ChatEventKind::MessageIdentified(response.id.clone()));
 
@@ -200,8 +203,13 @@ impl ChatService {
                 request,
                 &mut stop,
                 &mut publish,
+                changes.as_mut(),
             )
             .await;
+        if let Some(changes) = &mut changes
+            && changes.refresh(true).await {
+            publish(ChatEventKind::ChangesUpdated);
+        }
         let status = result
             .as_ref()
             .map_or(ResponseStatus::Failed, |outcome| outcome.0);
@@ -266,6 +274,7 @@ impl ChatService {
         request: TurnRequest,
         stop: &mut watch::Receiver<bool>,
         publish: &mut (impl FnMut(ChatEventKind) + Send),
+        mut changes: Option<&mut TurnChanges>,
     ) -> Result<Outcome, ChatError> {
         if *stop.borrow() {
             return Ok((ResponseStatus::Stopped, None, None));
@@ -283,6 +292,11 @@ impl ChatService {
             std::io::ErrorKind::InvalidData => ChatError::AgentIncompatible,
             _ => ChatError::AgentStartFailed,
         })?;
+        let mut refresh = tokio::time::interval_at(
+            tokio::time::Instant::now() + std::time::Duration::from_millis(200),
+            std::time::Duration::from_millis(200),
+        );
+        refresh.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             let next = tokio::select! {
                 _ = stop.changed() => {
@@ -294,6 +308,13 @@ impl ChatService {
                     return Ok((status, None, None));
                 }
                 event = turn.next() => event,
+                _ = refresh.tick(), if changes.is_some() => {
+                    if let Some(changes) = &mut changes
+                        && changes.refresh(false).await {
+                        publish(ChatEventKind::ChangesUpdated);
+                    }
+                    continue;
+                }
             };
             match next {
                 Ok(Some(TurnEvent::NativeSession(id))) => {

@@ -35,6 +35,7 @@ impl SessionQueryPort for Session {
 
 fn config(version: u32, status: &str) -> ProjectConfiguration {
     ProjectConfiguration {
+        vault: None,
         schema_version: version,
         specs_repository: RepositoryRef {
             provider: "github".into(),
