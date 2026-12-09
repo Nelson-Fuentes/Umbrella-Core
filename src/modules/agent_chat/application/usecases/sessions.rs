@@ -37,15 +37,34 @@ impl ChatService {
     }
 
     pub fn create_session(&self, project: &str) -> Result<SessionView, ChatError> {
+        self.create_selected_session(project, AgentKind::ClaudeCode, None)
+    }
+
+    pub fn create_selected_session(
+        &self,
+        project: &str,
+        agent: AgentKind,
+        model: Option<&str>,
+    ) -> Result<SessionView, ChatError> {
+        self.create_session_with_effort(project, agent, model, None)
+    }
+
+    pub fn create_session_with_effort(
+        &self,
+        project: &str,
+        agent: AgentKind,
+        model: Option<&str>,
+        effort: Option<&str>,
+    ) -> Result<SessionView, ChatError> {
         self.purge_empty_sessions(project)?;
         let now = OffsetDateTime::now_utc().unix_timestamp();
         let session = ChatSession {
             id: Uuid::new_v4().to_string(),
             project_id: project.into(),
             title: String::new(),
-            agent: AgentKind::ClaudeCode,
-            model: "predeterminado".into(),
-            effort: None,
+            agent,
+            model: model.unwrap_or("predeterminado").into(),
+            effort: effort.map(str::to_owned),
             context_summary: None,
             summary_upto_message: None,
             created_at: now,

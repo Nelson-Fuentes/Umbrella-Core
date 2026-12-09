@@ -48,7 +48,7 @@ impl ChatService {
             .run_turn(TurnRequest {
                 cwd: cwd.to_owned(), native_ref: None,
                 model: (session.model != "predeterminado").then(|| session.model.clone()),
-                effort: session.effort.clone(), attachments: Vec::new(),
+                effort: session.effort.clone(), attachments: Vec::new(), full_access: false,
                 text: format!("Resume esta conversación para continuarla sin perder objetivos, decisiones y pendientes. No uses herramientas. Devuelve únicamente el resumen.\n\n{history}"),
             });
         let mut turn = tokio::select! {

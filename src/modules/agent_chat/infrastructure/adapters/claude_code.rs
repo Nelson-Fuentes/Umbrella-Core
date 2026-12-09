@@ -60,6 +60,10 @@ pub(super) fn arguments<'a>(request: &'a TurnRequest, new_session_id: &'a str) -
         "--include-partial-messages",
     ];
     if !request.attachments.is_empty() { args.extend(["--input-format", "stream-json"]); }
+    // Decisión del usuario (FR-014 de 004): los chats no piden permiso.
+    if request.full_access {
+        args.push("--dangerously-skip-permissions");
+    }
     if let Some(model) = &request.model {
         args.extend(["--model", model]);
     }
@@ -612,6 +616,7 @@ mod tests {
             effort: None,
             text: "a literal $(prompt)\n--permission-mode".into(),
             attachments: vec![],
+            full_access: false,
         };
         let base = [
             "-p",

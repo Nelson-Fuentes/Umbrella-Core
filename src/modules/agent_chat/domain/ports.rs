@@ -92,6 +92,8 @@ pub struct TurnRequest {
     pub effort: Option<String>,
     pub text: String,
     pub attachments: Vec<Attachment>,
+    /// El agente actúa sin pedir permiso.
+    pub full_access: bool,
 }
 
 #[derive(Debug)]

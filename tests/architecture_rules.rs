@@ -1,9 +1,10 @@
 use std::{fs, path::Path};
 use syn::{Path as RustPath, UseTree, visit::Visit};
 
-const MODULES: [&str; 5] = [
+const MODULES: [&str; 6] = [
     "agent_chat",
     "authentication",
+    "knowledge_vault",
     "project_config",
     "terminal",
     "workspace",

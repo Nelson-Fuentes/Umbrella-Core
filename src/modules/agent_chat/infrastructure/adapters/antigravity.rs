@@ -32,6 +32,15 @@ pub(super) const STREAM_ARGS: &[&str] = &[
     "stream-json",
 ];
 
+pub(super) fn turn_arguments(request: &TurnRequest) -> Vec<&str> {
+    let mut args = STREAM_ARGS.to_vec();
+    // Decisión del usuario (FR-014 de 004): los chats no piden permiso.
+    if request.full_access {
+        args.push("--dangerously-skip-permissions");
+    }
+    args
+}
+
 pub(super) fn prompt_line(text: &str) -> String {
     let message = json!({"event":"user","message":{"content":text}});
     format!("{message}\n")
@@ -165,7 +174,7 @@ impl AgentPort for Antigravity {
         if !request.attachments.is_empty() {
             return Err(io::ErrorKind::Unsupported.into());
         }
-        let mut args = STREAM_ARGS.to_vec();
+        let mut args = turn_arguments(&request);
         if let Some(reference) = &request.native_ref {
             let id = &reference.last_native_session_id;
             if Uuid::parse_str(id).is_err() {

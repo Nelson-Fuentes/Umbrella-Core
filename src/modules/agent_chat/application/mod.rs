@@ -12,6 +12,7 @@ use tokio::sync::watch;
 use super::domain::{ports::AgentPort, repositories::ChatRepository};
 
 pub use dto::*;
+pub use usecases::session_changes::{ChangeDiff, ChangePreview, SessionChangeView};
 
 #[derive(Clone)]
 pub struct ChatService {

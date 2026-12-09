@@ -192,6 +192,7 @@ pub struct ChatEvent {
 }
 
 pub enum ChatEventKind {
+    ChangesUpdated,
     ResponseStarted,
     TextDelta(String),
     ActionUpdated(AgentAction),

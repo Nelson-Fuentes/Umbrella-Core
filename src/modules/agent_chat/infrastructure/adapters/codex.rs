@@ -202,6 +202,11 @@ pub(super) fn start_params(request: &TurnRequest) -> (Value, Value) {
                 .map(|a| json!({"type":"localImage","path":a.stored_path})),
         );
     }
+    // Decisión del usuario (FR-014 de 004): los chats no piden permiso.
+    if request.full_access {
+        thread["approvalPolicy"] = json!("never");
+        thread["sandbox"] = json!("danger-full-access");
+    }
     if let Some(reference) = &request.native_ref {
         thread["threadId"] = json!(reference.last_native_session_id);
         thread["excludeTurns"] = json!(true);

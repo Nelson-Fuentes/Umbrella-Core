@@ -3,8 +3,11 @@ pub(crate) mod domain;
 pub(crate) mod infrastructure;
 #[cfg(test)]
 mod save_configuration_tests;
+mod vault_configuration;
 
 pub use application::{ProjectConfigService, dto::project_config_views::*};
+pub use domain::value_objects::vault_configuration::*;
+pub use vault_configuration::{clear_vault_configuration, read_vault_configuration, save_vault_configuration};
 pub use domain::{
     ProjectConfigError,
     entities::project_configuration::CURRENT_CONFIG_SCHEMA_VERSION,

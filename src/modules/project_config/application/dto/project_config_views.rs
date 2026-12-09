@@ -54,9 +54,17 @@ pub struct ConfigurationView {
     pub schema_version: u32,
     pub specs_repository: RepositoryRefView,
     pub vault_repository: Option<RepositoryRefView>,
+    pub vault: Option<VaultView>,
     pub submodules: Vec<RecognizedSubmoduleView>,
     pub workflow: WorkflowView,
     pub updated_at: time::OffsetDateTime,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VaultView {
+    pub location: String,
+    pub submodule: bool,
+    pub repository_url: Option<String>,
 }
 
 pub struct ConfigurationDraft {
@@ -67,10 +75,18 @@ pub struct ConfigurationDraft {
 
 impl From<ProjectConfiguration> for ConfigurationView {
     fn from(config: ProjectConfiguration) -> Self {
+        let vault = config.vault.map(|vault| VaultView {
+            submodule: vault.mode == crate::project_config::VaultMode::Submodule,
+            repository_url: config.submodules.iter()
+                .find(|module| vault.location.starts_with(std::path::Path::new(&module.path)))
+                .and_then(|module| module.url.clone()),
+            location: vault.location.to_string_lossy().into_owned(),
+        });
         Self {
             schema_version: config.schema_version,
             specs_repository: config.specs_repository.into(),
             vault_repository: config.vault_repository.map(Into::into),
+            vault,
             submodules: config.submodules.into_iter().map(Into::into).collect(),
             workflow: WorkflowView {
                 statuses: config
