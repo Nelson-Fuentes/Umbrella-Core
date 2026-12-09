@@ -110,7 +110,9 @@ impl ProjectConfigService {
                 &input.owner,
                 &input.name,
                 input.visibility.unwrap_or_default(),
-                input.role == RepositoryRole::Specs,
+                // Siempre con README inicial: un repositorio vacío no se puede
+                // clonar ni agregar como submódulo sin problemas.
+                true,
             )
             .await?;
         Ok(repository.into())
@@ -237,6 +239,7 @@ impl ProjectConfigService {
             provider: repo.provider,
             owner: repo.owner,
             name: repo.name,
+            display_name: None,
             local_path,
             is_active: true,
             last_opened_at: self.clock.now(),

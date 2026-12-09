@@ -233,6 +233,7 @@ async fn only_a_saved_repository_association_moves_projects_out_of_pending() {
         provider: "github".into(),
         owner: "umbrella".into(),
         name: name.into(),
+        display_name: None,
         local_path: None,
         is_active: true,
         last_opened_at: OffsetDateTime::UNIX_EPOCH,

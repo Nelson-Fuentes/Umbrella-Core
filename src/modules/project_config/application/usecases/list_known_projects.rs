@@ -12,4 +12,26 @@ impl ProjectConfigService {
             projects: projects.into_iter().map(Into::into).collect(),
         })
     }
+
+    pub fn projects_missing_title(&self) -> Result<Vec<(String, String)>, ProjectConfigError> {
+        let mut missing = Vec::new();
+        for project in self.registry.list()? {
+            let needs_title = project
+                .display_name
+                .as_deref()
+                .map(str::trim)
+                .unwrap_or("")
+                .is_empty();
+            if needs_title {
+                if let Some(node_id) = self.registry.github_project_node_id(&project.id)? {
+                    missing.push((project.id, node_id));
+                }
+            }
+        }
+        Ok(missing)
+    }
+
+    pub fn store_display_name(&self, id: &str, name: &str) -> Result<(), ProjectConfigError> {
+        self.registry.set_display_name(id, name)
+    }
 }

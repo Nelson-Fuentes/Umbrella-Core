@@ -70,10 +70,17 @@ pub(crate) trait FsPort {
     fn initialize_vault(
         &self,
         destination: &Path,
+        new_repository: bool,
         populate: &mut dyn FnMut(&Path) -> Result<(), String>,
         persist: &mut dyn FnMut() -> Result<(), String>,
     ) -> Result<(), String>;
     fn validate_vault_directory(&self, root: &Path, location: &Path) -> Result<(), String>;
+    fn with_vault_directory(
+        &self,
+        root: &Path,
+        location: &Path,
+        persist: &mut dyn FnMut() -> Result<(), String>,
+    ) -> Result<(), String>;
     fn write_atomic(&self, path: &Path, contents: &[u8]) -> io::Result<()>;
     fn read_note(&self, path: &Path) -> io::Result<NotaVault>;
     fn persist_structure(

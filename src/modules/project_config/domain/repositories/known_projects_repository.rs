@@ -28,4 +28,12 @@ pub trait KnownProjectsRepository: Send + Sync {
         }
         self.register_and_activate(project)
     }
+
+    fn github_project_node_id(&self, _id: &str) -> Result<Option<String>, ProjectConfigError> {
+        Ok(None)
+    }
+
+    fn set_display_name(&self, _id: &str, _name: &str) -> Result<(), ProjectConfigError> {
+        Ok(())
+    }
 }

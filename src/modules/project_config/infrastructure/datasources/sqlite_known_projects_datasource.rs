@@ -33,6 +33,18 @@ impl SqliteKnownProjectsDatasource {
                 clone_parent TEXT NOT NULL
             );",
         )?;
+        let has_display_name = connection
+            .prepare("PRAGMA table_info(known_umbrella_projects)")?
+            .query_map([], |row| row.get::<_, String>(1))?
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .any(|column| column == "display_name");
+        if !has_display_name {
+            connection.execute(
+                "ALTER TABLE known_umbrella_projects ADD COLUMN display_name TEXT",
+                [],
+            )?;
+        }
         Ok(Self(Mutex::new(connection)))
     }
 }

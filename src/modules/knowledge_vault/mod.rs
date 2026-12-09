@@ -43,7 +43,7 @@ pub fn local_vault_view(root: &Path) -> Result<Option<crate::project_config::Vau
     let Some(config) = crate::project_config::read_vault_configuration(root)
         .map_err(|error| error.to_string())? else { return Ok(None) };
     let location = link_vault::same_repo_location(&config.location)?;
-    let module = Git.registered_submodule(root, &location)?;
+    let module = Git::default().registered_submodule(root, &location)?;
     Ok(Some(crate::project_config::VaultView {
         submodule: module.is_some() || config.mode == crate::project_config::VaultMode::Submodule,
         location: location.to_string_lossy().into_owned(),
@@ -56,7 +56,7 @@ pub fn vault_removal_preview(
     project: &str,
 ) -> Result<Option<VaultRemoval>, String> {
     let _operation = LINK_OPERATION.lock().map_err(|error| error.to_string())?;
-    application::usecases::unlink_vault::preview(&ProjectVaultConfig(projects), &Git, project)
+    application::usecases::unlink_vault::preview(&ProjectVaultConfig(projects), &Git::default(), project)
 }
 
 pub fn unlink_vault(
@@ -67,7 +67,7 @@ pub fn unlink_vault(
     let _operation = LINK_OPERATION.lock().map_err(|error| error.to_string())?;
     let mut approvals = APPROVALS.lock().map_err(|error| error.to_string())?;
     let removed = application::usecases::unlink_vault::execute(
-        &ProjectVaultConfig(projects), &Git, project, confirmed,
+        &ProjectVaultConfig(projects), &Git::default(), project, confirmed,
     )?;
     approvals.remove(&(project.into(), removed.root.join(removed.location)));
     Ok(())
@@ -88,7 +88,7 @@ fn feed_location(projects: &ProjectConfigService, project: &str) -> Result<(Path
 pub fn feed_preview(projects: &ProjectConfigService, project: &str) -> Result<FeedPreview, String> {
     let (root, config) = feed_location(projects, project)?;
     let rules = feed_rules(projects, project)?;
-    start_feed::prepare(&Git, &root, &config, &rules)
+    start_feed::prepare(&Git::default(), &root, &config, &rules)
 }
 
 fn feed_rules(projects: &ProjectConfigService, project: &str) -> Result<RulesView, String> {
@@ -109,7 +109,7 @@ pub async fn start_feed(
 ) -> Result<RulesChat, String> {
     let (root, config) = feed_location(projects, project)?;
     let rules = feed_rules(projects, project)?;
-    let preview = start_feed::prepare(&Git, &root, &config, &rules)?;
+    let preview = start_feed::prepare(&Git::default(), &root, &config, &rules)?;
     start_feed::confirm(&preview, expected, confirmed)?;
     let scope = start_feed::VaultScope::new(&config);
     let prompt = start_feed::prompt(&root.join(&config.location), &scope, &config, &rules, &preview)?;
@@ -187,16 +187,17 @@ pub fn undo_last_approval(projects: &ProjectConfigService, project: &str) -> Res
 
 pub fn commit_vault(
     projects: &ProjectConfigService, project: &str, message: &str, approved: bool, confirm_pointer: bool,
+    token: Option<&str>,
 ) -> Result<(), String> {
     let _operation = LINK_OPERATION.lock().map_err(|error| error.to_string())?;
     let _approvals = APPROVALS.lock().map_err(|error| error.to_string())?;
     let (root, config) = feed_location(projects, project)?;
-    commit_vault::execute(&Git, &root, &config, message, approved, confirm_pointer)
+    commit_vault::execute(&Git(token), &root, &config, message, approved, confirm_pointer)
 }
 
 pub fn vault_is_submodule(projects: &ProjectConfigService, project: &str) -> Result<bool, String> {
     let (root, mut config) = feed_location(projects, project)?;
-    link_vault::resolve_submodule(&Git, &root, &mut config)?;
+    link_vault::resolve_submodule(&Git::default(), &root, &mut config)?;
     Ok(config.mode == domain::entities::VaultMode::Submodule)
 }
 
@@ -212,7 +213,7 @@ fn test_note_files_with(workflow: NoteWorkflow) -> impl domain::ports::NoteFiles
 
 #[cfg(test)]
 fn test_feed_git() -> impl domain::ports::FeedRepository + domain::ports::GitPort {
-    Git
+    Git::default()
 }
 
 pub fn propose_rules_merge(
@@ -305,11 +306,12 @@ pub fn scan_structure(
     project_id: &str,
     location: &Path,
     url: Option<&str>,
+    token: Option<&str>,
     emit: impl FnMut(ScanEvent) -> bool,
 ) -> Result<(), String> {
     scanning::execute(
         &ProjectVaultConfig(projects),
-        &Git,
+        &Git(token),
         &LocalFs,
         &LocalScanner,
         project_id,
@@ -341,9 +343,11 @@ pub fn link_recognized_vault(
     location: &Path,
     summary: EstructuraDetectada,
     draft: bool,
+    token: Option<&str>,
 ) -> Result<(), String> {
     link_vault(
         projects,
+        &Git(token),
         project_id,
         LinkSource::Recognized(repository_url, summary, draft),
         location,
@@ -368,7 +372,7 @@ pub fn filter_feed_sources(
 
 #[cfg(test)]
 fn test_git() -> impl domain::ports::GitPort + domain::ports::SubmoduleRemoval {
-    Git
+    Git::default()
 }
 
 #[cfg(test)]
@@ -396,9 +400,11 @@ pub fn link_existing_vault(
     project_id: &str,
     repository_url: &str,
     location: &Path,
+    token: Option<&str>,
 ) -> Result<(), String> {
     link_vault(
         projects,
+        &Git(token),
         project_id,
         LinkSource::Existing(repository_url),
         location,
@@ -410,7 +416,30 @@ pub fn link_same_repo_vault(
     project_id: &str,
     location: &Path,
 ) -> Result<(), String> {
-    link_vault(projects, project_id, LinkSource::SameRepo, location)
+    link_vault(projects, &Git::default(), project_id, LinkSource::SameRepo, location)
+}
+
+/// Agrega un repositorio recién creado como submódulo y lo inicializa.
+pub fn link_new_repository_vault(
+    projects: &ProjectConfigService,
+    project_id: &str,
+    repository_url: &str,
+    location: &Path,
+    use_template: bool,
+    token: Option<&str>,
+) -> Result<(), String> {
+    let git = Git(token);
+    link_vault(
+        projects,
+        &git,
+        project_id,
+        LinkSource::NewRepository {
+            url: repository_url,
+            use_template,
+            template: &KarpathyTemplate(&git),
+        },
+        location,
+    )
 }
 
 pub fn link_new_vault(
@@ -419,16 +448,19 @@ pub fn link_new_vault(
     location: &Path,
     use_template: bool,
 ) -> Result<(), String> {
+    let git = Git::default();
     link_vault(
         projects,
+        &git,
         project_id,
-        LinkSource::New { use_template, template: &KarpathyTemplate(&Git) },
+        LinkSource::New { use_template, template: &KarpathyTemplate(&git) },
         location,
     )
 }
 
 fn link_vault(
     projects: &ProjectConfigService,
+    git: &Git<'_>,
     project_id: &str,
     source: LinkSource<'_>,
     location: &Path,
@@ -438,7 +470,7 @@ fn link_vault(
         .map_err(|_| "No se pudo iniciar la vinculación del Vault.".to_owned())?;
     link_vault::execute(
         &ProjectVaultConfig(projects),
-        &Git,
+        git,
         &LocalFs,
         project_id,
         source,

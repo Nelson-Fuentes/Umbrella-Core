@@ -14,14 +14,19 @@ struct Fixture(PathBuf);
 
 impl Fixture {
     fn new() -> Self {
+        Self::with_source_file("note.md")
+    }
+
+    fn with_source_file(source_file: &str) -> Self {
         let fixture = Self(std::env::temp_dir().join(uuid::Uuid::new_v4().to_string()));
         let source = fixture.0.join("source");
         let project = fixture.0.join("project");
         for path in [&source, &project] {
+            let file = if path == &source { source_file } else { "note.md" };
             fs::create_dir_all(path).unwrap();
             git(path, &["init"]);
-            fs::write(path.join("note.md"), "# Note").unwrap();
-            git(path, &["add", "note.md"]);
+            fs::write(path.join(file), "# Note").unwrap();
+            git(path, &["add", file]);
             let tree = git(path, &["write-tree"]);
             let initial = git(
                 path,
@@ -276,6 +281,9 @@ fn same_repository_registers_default_custom_and_root_without_git_changes() {
     ] {
         let fixture = Fixture::new();
         let repository = fixture.repository(false);
+        if expected != "." {
+            fs::create_dir_all(repository.root.join(expected)).unwrap();
+        }
         let index = git(&repository.root, &["ls-files", "--stage"]);
         let vault = execute(
             &repository,
@@ -298,6 +306,7 @@ fn same_repository_registers_default_custom_and_root_without_git_changes() {
 fn matching_origin_is_linked_in_place() {
     let fixture = Fixture::new();
     let repository = fixture.repository(false);
+    fs::create_dir_all(repository.root.join("vault")).unwrap();
     git(
         &repository.root,
         &["remote", "add", "origin", "git@example.invalid:vault.git"],
@@ -315,8 +324,12 @@ fn feed_excludes_nested_vault_or_only_its_own_files_at_root() {
         ("docs/wiki", "docs/wiki/a.md", "docs/wiki-other/a.md"),
         (".", "notes/a.md", "specs/spec.md"),
     ] {
+        let repository = fixture.repository(false);
+        if location != "." {
+            fs::create_dir_all(repository.root.join(location)).unwrap();
+        }
         let mut vault = execute(
-            &fixture.repository(false),
+            &repository,
             &fixture.git(),
             &test_fs(),
             "p",
@@ -376,6 +389,25 @@ fn same_repository_rejects_invalid_folders_without_saving() {
 }
 
 #[test]
+fn same_repository_creates_missing_directory_and_links() {
+    let fixture = Fixture::new();
+    let repository = fixture.repository(false);
+    let vault = execute(
+        &repository,
+        &fixture.git(),
+        &test_fs(),
+        "p",
+        LinkSource::SameRepo,
+        Path::new(""),
+    )
+    .unwrap();
+    assert_eq!(vault.config.mode, VaultMode::SameRepo);
+    assert_eq!(vault.config.location, Path::new(".umbrella/.vault"));
+    assert!(repository.root.join(".umbrella/.vault").is_dir());
+    assert_eq!(repository.config.into_inner(), Some(vault.config));
+}
+
+#[test]
 fn links_existing_repository_locally_without_updating_head() {
     let fixture = Fixture::new();
     let repository = fixture.repository(false);
@@ -409,6 +441,56 @@ fn restores_index_gitmodules_and_worktree_after_config_write_failure() {
     let modules = repository.root.join(".git/modules");
     assert!(!modules.exists() || fs::read_dir(modules).unwrap().next().is_none());
     assert_eq!(repository.config.into_inner(), None);
+}
+
+#[test]
+fn new_repository_rolls_back_git_after_vault_initialization_and_failed_save() {
+    let fixture = Fixture::with_source_file("README.md");
+    let repository = fixture.repository(true);
+    let git = fixture.git();
+    let index = fs::read(repository.root.join(".git/index")).unwrap();
+    let config = fs::read(repository.root.join(".git/config")).unwrap();
+    let error = execute(
+        &repository,
+        &git,
+        &test_fs(),
+        "p",
+        LinkSource::NewRepository {
+            url: URL,
+            use_template: false,
+            template: &crate::knowledge_vault::test_template(&git),
+        },
+        Path::new("vault"),
+    )
+    .unwrap_err();
+    assert!(error.starts_with("link_failed_rolled_back:"), "{error}");
+    assert!(error.contains("Fallo de persistencia simulado"), "{error}");
+    assert_eq!(fs::read(repository.root.join(".git/index")).unwrap(), index);
+    assert_eq!(fs::read(repository.root.join(".git/config")).unwrap(), config);
+    assert!(!repository.root.join(".gitmodules").exists());
+    assert!(!repository.root.join(".git/modules").exists());
+    assert!(!repository.root.join("vault").exists());
+    assert!(repository.config.into_inner().is_none());
+}
+
+#[test]
+fn failed_same_repo_link_removes_only_the_directories_it_created() {
+    let fixture = Fixture::new();
+    let repository = fixture.repository(true);
+    let existing = repository.root.join("docs");
+    fs::create_dir(&existing).unwrap();
+    let error = execute(
+        &repository,
+        &fixture.git(),
+        &test_fs(),
+        "p",
+        LinkSource::SameRepo,
+        Path::new("docs/knowledge/vault"),
+    )
+    .unwrap_err();
+    assert!(error.contains("Fallo de persistencia simulado"), "{error}");
+    assert!(existing.is_dir());
+    assert!(!existing.join("knowledge").exists());
 }
 
 #[test]

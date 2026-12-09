@@ -24,9 +24,13 @@ impl FsPort for LocalFs {
     fn initialize_vault(
         &self,
         destination: &Path,
+        new_repository: bool,
         populate: &mut dyn FnMut(&Path) -> Result<(), String>,
         persist: &mut dyn FnMut() -> Result<(), String>,
     ) -> Result<(), String> {
+        if new_repository && is_fresh_repository(destination) {
+            return install_into_repository(destination, populate, persist);
+        }
         let exists = empty_or_missing(destination)?;
         let mut parent = destination.parent().ok_or("Ruta del Vault no válida.")?;
         let mut missing = Vec::new();
@@ -89,6 +93,38 @@ impl FsPort for LocalFs {
             }
         }
         Ok(())
+    }
+
+    fn with_vault_directory(
+        &self,
+        root: &Path,
+        location: &Path,
+        persist: &mut dyn FnMut() -> Result<(), String>,
+    ) -> Result<(), String> {
+        self.validate_vault_directory(root, location)?;
+        let mut created = Vec::new();
+        let mut directory = root.to_path_buf();
+        let result = (|| {
+            for component in location.components() {
+                directory.push(component);
+                match fs::symlink_metadata(&directory) {
+                    Ok(metadata) if metadata.is_dir() => {}
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                        fs::create_dir(&directory).map_err(vault_io)?;
+                        created.push(directory.clone());
+                    }
+                    Ok(_) => return Err("La ruta del Vault debe apuntar a una carpeta sin enlaces simbólicos.".into()),
+                    Err(error) => return Err(vault_io(error)),
+                }
+            }
+            persist()
+        })();
+        if result.is_err() {
+            for directory in created.into_iter().rev() {
+                let _ = fs::remove_dir(directory);
+            }
+        }
+        result
     }
 
     fn write_atomic(&self, path: &Path, contents: &[u8]) -> io::Result<()> {
@@ -174,6 +210,72 @@ impl FsPort for LocalFs {
         }
         Ok(())
     }
+}
+
+/// Un repositorio recién creado: solo `.git` y, a lo sumo, un `README.md`.
+fn is_fresh_repository(destination: &Path) -> bool {
+    let Ok(entries) = fs::read_dir(destination) else {
+        return false;
+    };
+    destination.join(".git").exists()
+        && entries.into_iter().all(|entry| {
+            entry.is_ok_and(|entry| matches!(entry.file_name().to_str(), Some(".git" | "README.md")))
+        })
+}
+
+/// Instala el Vault dentro de un repositorio recién creado sin reemplazar la
+/// carpeta (conserva `.git`) y revierte lo instalado si algo falla.
+fn install_into_repository(
+    destination: &Path,
+    populate: &mut dyn FnMut(&Path) -> Result<(), String>,
+    persist: &mut dyn FnMut() -> Result<(), String>,
+) -> Result<(), String> {
+    let dot_git = destination.join(".git");
+    let git_directory = if dot_git.is_dir() {
+        dot_git
+    } else {
+        super::git::git_path(destination, ".")?
+    };
+    let staging = git_directory.join(format!(".vault-{}", uuid::Uuid::new_v4()));
+    fs::create_dir(&staging).map_err(vault_io)?;
+    let readme = destination.join("README.md");
+    let previous_readme = fs::read(&readme).ok();
+    let mut installed: Vec<PathBuf> = Vec::new();
+    let result = (|| {
+        populate(&staging)?;
+        for entry in fs::read_dir(&staging).map_err(vault_io)? {
+            let entry = entry.map_err(vault_io)?;
+            let target = destination.join(entry.file_name());
+            if target.file_name().is_some_and(|name| name == ".git") {
+                continue;
+            }
+            if target.exists() {
+                if target == readme {
+                    fs::remove_file(&target).map_err(vault_io)?;
+                } else {
+                    return Err("El repositorio ya contiene archivos del Vault.".into());
+                }
+            }
+            fs::rename(entry.path(), &target).map_err(vault_io)?;
+            installed.push(target);
+        }
+        persist()
+    })();
+    let _ = fs::remove_dir_all(&staging);
+    if let Err(error) = result {
+        for path in installed.iter().rev() {
+            let _ = if path.is_dir() {
+                fs::remove_dir_all(path)
+            } else {
+                fs::remove_file(path)
+            };
+        }
+        if let Some(content) = previous_readme {
+            let _ = fs::write(&readme, content);
+        }
+        return Err(error);
+    }
+    Ok(())
 }
 
 fn empty_or_missing(destination: &Path) -> Result<bool, String> {
@@ -299,6 +401,67 @@ mod tests {
         infrastructure::scanner::LocalScanner,
     };
     use std::sync::atomic::AtomicBool;
+
+    fn fresh_repository() -> PathBuf {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir_all(root.join("vault")).unwrap();
+        fs::create_dir(root.join("vault/.git")).unwrap();
+        fs::write(root.join("vault/README.md"), b"# Vault\n").unwrap();
+        root.join("vault")
+    }
+
+    #[test]
+    fn installs_the_template_inside_a_fresh_repository_keeping_git() {
+        let vault = fresh_repository();
+        LocalFs
+            .initialize_vault(
+                &vault,
+                true,
+                &mut |staging| {
+                    assert_eq!(staging.parent(), Some(vault.join(".git").as_path()));
+                    fs::create_dir(staging.join(".obsidian")).unwrap();
+                    fs::write(staging.join("README.md"), b"# Plantilla\n").unwrap();
+                    Ok(())
+                },
+                &mut || Ok(()),
+            )
+            .unwrap();
+        assert!(vault.join(".git").exists());
+        assert!(vault.join(".obsidian").is_dir());
+        assert_eq!(fs::read(vault.join("README.md")).unwrap(), b"# Plantilla\n");
+    }
+
+    #[test]
+    fn rolls_back_a_fresh_repository_when_persisting_fails() {
+        let vault = fresh_repository();
+        let result = LocalFs.initialize_vault(
+            &vault,
+            true,
+            &mut |staging| {
+                fs::create_dir(staging.join(".obsidian")).unwrap();
+                fs::write(staging.join("README.md"), b"# Plantilla\n").unwrap();
+                Ok(())
+            },
+            &mut || Err("falló".into()),
+        );
+        assert!(result.is_err());
+        assert!(vault.join(".git").exists());
+        assert!(!vault.join(".obsidian").exists());
+        assert_eq!(fs::read(vault.join("README.md")).unwrap(), b"# Vault\n");
+    }
+
+    #[test]
+    fn rejects_a_nonempty_same_repo_destination_even_if_it_looks_fresh() {
+        let vault = fresh_repository();
+        let result = LocalFs.initialize_vault(
+            &vault,
+            false,
+            &mut |_| panic!("a nonempty destination cannot be populated"),
+            &mut || panic!("a nonempty destination cannot be persisted"),
+        );
+        assert!(result.is_err());
+        assert_eq!(fs::read(vault.join("README.md")).unwrap(), b"# Vault\n");
+    }
 
     fn confirm_rules(root: &Path, include_agents: bool) -> Option<PathBuf> {
         let paths = candidates(None, include_agents);

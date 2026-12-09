@@ -49,7 +49,7 @@ impl KnownProjectsRepository for SqliteKnownProjectsRepository {
         let connection = self.connection()?;
         let mut statement = connection
             .prepare(
-                "SELECT id, provider, owner, name, local_path, is_active, last_opened_at
+                "SELECT id, provider, owner, name, local_path, is_active, last_opened_at, display_name
             FROM known_umbrella_projects ORDER BY is_active DESC, owner, name",
             )
             .map_err(registry_error)?;
@@ -69,6 +69,7 @@ impl KnownProjectsRepository for SqliteKnownProjectsRepository {
                     provider: row.get(1)?,
                     owner: row.get(2)?,
                     name: row.get(3)?,
+                    display_name: row.get(7)?,
                     local_path: row.get(4)?,
                     is_active: row.get(5)?,
                     last_opened_at,
@@ -127,14 +128,15 @@ impl KnownProjectsRepository for SqliteKnownProjectsRepository {
             )
             .map_err(registry_error)?;
         (project.id, project.local_path) = transaction.query_row(
-            "INSERT INTO known_umbrella_projects (id, provider, owner, name, local_path, is_active, last_opened_at)
-            VALUES (?1, ?2, ?3, ?4, ?5, 1, ?6)
+            "INSERT INTO known_umbrella_projects (id, provider, owner, name, local_path, is_active, last_opened_at, display_name)
+            VALUES (?1, ?2, ?3, ?4, ?5, 1, ?6, ?7)
             ON CONFLICT(provider, owner, name) DO UPDATE SET
                 owner = excluded.owner, name = excluded.name,
                 local_path = COALESCE(excluded.local_path, known_umbrella_projects.local_path),
+                display_name = COALESCE(excluded.display_name, known_umbrella_projects.display_name),
                 is_active = 1, last_opened_at = excluded.last_opened_at
             RETURNING id, local_path",
-            params![project.id, project.provider, project.owner, project.name, project.local_path, timestamp],
+            params![project.id, project.provider, project.owner, project.name, project.local_path, timestamp, project.display_name],
             |row| Ok((row.get(0)?, row.get(1)?)),
         ).map_err(registry_error)?;
         if let Some(node_id) = node_id {
@@ -176,6 +178,27 @@ impl KnownProjectsRepository for SqliteKnownProjectsRepository {
         }
         transaction.commit().map_err(registry_error)
     }
+
+    fn github_project_node_id(&self, id: &str) -> Result<Option<String>, ProjectConfigError> {
+        self.connection()?
+            .query_row(
+                "SELECT node_id FROM github_project_associations WHERE known_project_id = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(registry_error)
+    }
+
+    fn set_display_name(&self, id: &str, name: &str) -> Result<(), ProjectConfigError> {
+        self.connection()?
+            .execute(
+                "UPDATE known_umbrella_projects SET display_name = ?2 WHERE id = ?1 AND (display_name IS NULL OR trim(display_name) = '')",
+                params![id, name],
+            )
+            .map_err(registry_error)?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -194,6 +217,7 @@ mod tests {
                     provider: "github".into(),
                     owner: "umbrella".into(),
                     name: id.into(),
+                    display_name: None,
                     local_path: None,
                     is_active: true,
                     last_opened_at: OffsetDateTime::UNIX_EPOCH,
@@ -226,5 +250,44 @@ mod tests {
             .collect();
         assert_eq!(active.len(), 1);
         assert_eq!(active[0].id, "one");
+    }
+
+    #[test]
+    fn github_project_node_id_and_set_display_name_fill_only_once() {
+        let repository = SqliteKnownProjectsRepository(
+            SqliteKnownProjectsDatasource::new(Connection::open_in_memory().unwrap()).unwrap(),
+        );
+        repository
+            .register_with_github_project(
+                KnownUmbrellaProject {
+                    id: "proj-1".into(),
+                    provider: "github".into(),
+                    owner: "umbrella".into(),
+                    name: "specs".into(),
+                    display_name: None,
+                    local_path: None,
+                    is_active: true,
+                    last_opened_at: OffsetDateTime::UNIX_EPOCH,
+                },
+                Some("PVT_node_123"),
+            )
+            .unwrap();
+        assert_eq!(
+            repository.github_project_node_id("proj-1").unwrap().as_deref(),
+            Some("PVT_node_123")
+        );
+        assert_eq!(repository.github_project_node_id("missing").unwrap(), None);
+
+        repository.set_display_name("proj-1", "First Title").unwrap();
+        assert_eq!(
+            repository.list().unwrap()[0].display_name.as_deref(),
+            Some("First Title")
+        );
+
+        repository.set_display_name("proj-1", "Second Title").unwrap();
+        assert_eq!(
+            repository.list().unwrap()[0].display_name.as_deref(),
+            Some("First Title")
+        );
     }
 }

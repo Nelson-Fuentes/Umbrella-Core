@@ -45,6 +45,11 @@ use infrastructure::{
 };
 
 impl ProjectConfigService {
+    /// Token de la sesión para que Git lea repositorios privados de GitHub.
+    pub async fn clone_token(&self) -> Result<String, ProjectConfigError> {
+        self.remote.clone_token().await
+    }
+
     pub async fn active_specs_branch(&self, project_id: &str) -> Option<String> {
         let project = self.active_specs_repository().ok()??;
         if project.project_id != project_id {

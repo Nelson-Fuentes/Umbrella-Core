@@ -79,7 +79,7 @@ impl ProjectConfigService {
         vault: Option<RepositoryRefView>,
         workflow: Vec<WorkflowStatusInput>,
     ) -> Result<ProjectConfigView, ProjectConfigError> {
-        self.confirm_setup_with_github_project(specs, local_path, vault, workflow, None).await
+        self.confirm_setup_with_github_project(specs, local_path, vault, workflow, None, None).await
     }
 
     pub async fn confirm_setup_with_github_project(
@@ -89,6 +89,7 @@ impl ProjectConfigService {
         vault: Option<RepositoryRefView>,
         workflow: Vec<WorkflowStatusInput>,
         node_id: Option<String>,
+        display_name: Option<String>,
     ) -> Result<ProjectConfigView, ProjectConfigError> {
         let workflow = workflow_from_input(workflow)?;
         let mut repository = self
@@ -137,6 +138,7 @@ impl ProjectConfigService {
                 provider: repository.provider,
                 owner: repository.owner,
                 name: repository.name,
+                display_name: display_name.filter(|name| !name.trim().is_empty()),
                 local_path: local_path.clone(),
                 is_active: true,
                 last_opened_at: self.clock.now(),

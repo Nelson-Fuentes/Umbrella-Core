@@ -10,10 +10,12 @@ pub(super) fn execute(
     template: &dyn TemplatePort,
     destination: &Path,
     origin: VaultOrigin,
+    new_repository: bool,
     persist: &mut dyn FnMut() -> Result<(), String>,
 ) -> Result<(), String> {
     fs.initialize_vault(
         destination,
+        new_repository,
         &mut |staging| match origin {
             VaultOrigin::NewTemplate => template
                 .copy_into(staging)

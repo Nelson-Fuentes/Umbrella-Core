@@ -9,9 +9,10 @@ use std::{
 
 use crate::knowledge_vault::domain::ports::{FeedRepository, GitPort, RegisteredSubmodule, SubmoduleRemoval};
 
-pub(crate) struct Git;
+#[derive(Default)]
+pub(crate) struct Git<'a>(pub(crate) Option<&'a str>);
 
-impl SubmoduleRemoval for Git {
+impl SubmoduleRemoval for Git<'_> {
     fn detach(
         &self,
         root: &Path,
@@ -95,7 +96,7 @@ impl SubmoduleRemoval for Git {
     }
 }
 
-impl FeedRepository for Git {
+impl FeedRepository for Git<'_> {
     fn sources(&self, root: &Path) -> Result<Vec<PathBuf>, String> {
         let output = checked(root, &["ls-files", "--cached", "-z"])?;
         Ok(output
@@ -250,6 +251,7 @@ impl FeedRepository for Git {
         }
         run_network(
             root,
+            self.0,
             [
                 "-c",
                 "protocol.ext.allow=never",
@@ -310,7 +312,7 @@ fn check_output(output: Output) -> Result<Output, String> {
     }
 }
 
-impl GitPort for Git {
+impl GitPort for Git<'_> {
     fn registered_submodule(
         &self,
         root: &Path,
@@ -365,6 +367,7 @@ impl GitPort for Git {
         fs::create_dir(&path).map_err(|error| error.to_string())?;
         let preview = Preview(path);
         let mut command = Command::new("git");
+        authenticate(&mut command, self.0);
         command
             .args([
                 "-c",
@@ -459,7 +462,7 @@ impl GitPort for Git {
                 return Err("El repositorio ya está registrado como submódulo.".into());
             }
         }
-        let link = run_network(root, [
+        let link = run_network(root, self.0, [
             OsStr::new("-c"), OsStr::new("protocol.ext.allow=never"),
             OsStr::new("submodule"), OsStr::new("add"),
             OsStr::new("--name"), OsStr::new(&name),
@@ -549,12 +552,19 @@ fn run(root: &Path, args: impl IntoIterator<Item = impl AsRef<OsStr>>) -> Result
     git_output(git_command(root).args(args))
 }
 
-fn run_network(root: &Path, args: impl IntoIterator<Item = impl AsRef<OsStr>>) -> Result<Output, String> {
-    git_output(network_command(root, std::env::var_os("GIT_SSH_COMMAND").is_some())?.args(args))
+fn run_network(root: &Path, token: Option<&str>, args: impl IntoIterator<Item = impl AsRef<OsStr>>) -> Result<Output, String> {
+    let mut output = git_output(
+        network_command(root, std::env::var_os("GIT_SSH_COMMAND").is_some(), token)?.args(args),
+    )?;
+    if token.is_some() && !output.status.success() {
+        output.stderr = format!("Código de salida: {}.", output.status).into_bytes();
+    }
+    Ok(output)
 }
 
-fn network_command(root: &Path, has_ssh_override: bool) -> Result<Command, String> {
+fn network_command(root: &Path, has_ssh_override: bool, token: Option<&str>) -> Result<Command, String> {
     let mut command = git_command(root);
+    authenticate(&mut command, token);
     if !has_ssh_override {
         let configured = run(root, ["config", "--get", "core.sshCommand"])?;
         if configured.status.code() == Some(1) {
@@ -564,6 +574,30 @@ fn network_command(root: &Path, has_ssh_override: bool) -> Result<Command, Strin
         }
     }
     Ok(command)
+}
+
+fn authenticate(command: &mut Command, token: Option<&str>) {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let Some(token) = token else {
+        return;
+    };
+    for variable in ["GIT_TRACE", "GIT_TRACE_CURL", "GIT_TRACE_PACKET", "GIT_CURL_VERBOSE"] {
+        command.env_remove(variable);
+    }
+    command
+        .env("GIT_CONFIG_COUNT", "3")
+        .env("GIT_CONFIG_KEY_0", "http.https://github.com/.extraHeader")
+        .env(
+            "GIT_CONFIG_VALUE_0",
+            format!(
+                "Authorization: Basic {}",
+                STANDARD.encode(format!("x-access-token:{token}"))
+            ),
+        )
+        .env("GIT_CONFIG_KEY_1", "url.https://github.com/.insteadOf")
+        .env("GIT_CONFIG_VALUE_1", "git@github.com:")
+        .env("GIT_CONFIG_KEY_2", "url.https://github.com/.insteadOf")
+        .env("GIT_CONFIG_VALUE_2", "ssh://git@github.com/");
 }
 
 fn git_command(root: &Path) -> Command {
@@ -582,7 +616,7 @@ fn git_output(command: &mut Command) -> Result<Output, String> {
         .map_err(|error| format!("No se pudo ejecutar Git: {error}"))
 }
 
-fn git_path(root: &Path, path: &str) -> Result<PathBuf, String> {
+pub(super) fn git_path(root: &Path, path: &str) -> Result<PathBuf, String> {
     let result = run(
         root,
         ["rev-parse", "--path-format=absolute", "--git-path", path],
@@ -663,6 +697,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn credentials_and_trace_overrides_belong_to_each_child_command() {
+        let mut first = Command::new("git");
+        let mut second = Command::new("git");
+        let mut anonymous = Command::new("git");
+        authenticate(&mut first, Some("first-token"));
+        authenticate(&mut second, Some("second-token"));
+        authenticate(&mut anonymous, None);
+
+        let header = |command: &Command| {
+            command
+                .get_envs()
+                .find(|(key, _)| *key == "GIT_CONFIG_VALUE_0")
+                .and_then(|(_, value)| value.map(OsStr::to_owned))
+        };
+        assert!(header(&first).is_some());
+        assert_ne!(header(&first), header(&second));
+        assert_eq!(header(&anonymous), None);
+        for variable in ["GIT_TRACE", "GIT_TRACE_CURL", "GIT_TRACE_PACKET", "GIT_CURL_VERBOSE"] {
+            assert!(first.get_envs().any(|(key, value)| key == variable && value.is_none()));
+        }
+    }
+
+    #[test]
     fn network_commands_default_to_batch_mode_and_respect_ssh_overrides() {
         let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
         fs::create_dir(&root).unwrap();
@@ -676,13 +733,13 @@ mod tests {
         let existing = run(&root, ["config", "--get", "core.sshCommand"]).unwrap();
         if existing.status.code() == Some(1) {
             assert_eq!(
-                ssh(network_command(&root, false).unwrap()).as_deref(),
+                ssh(network_command(&root, false, None).unwrap()).as_deref(),
                 Some(OsStr::new("ssh -o BatchMode=yes"))
             );
         }
-        assert_eq!(ssh(network_command(&root, true).unwrap()), None);
+        assert_eq!(ssh(network_command(&root, true, None).unwrap()), None);
         checked(&root, &["config", "--local", "core.sshCommand", "custom-ssh"]).unwrap();
-        assert_eq!(ssh(network_command(&root, false).unwrap()), None);
+        assert_eq!(ssh(network_command(&root, false, None).unwrap()), None);
         fs::remove_dir_all(root).unwrap();
     }
 }

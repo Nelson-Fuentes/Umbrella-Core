@@ -11,6 +11,12 @@ pub(crate) enum LinkSource<'a> {
     Existing(&'a str),
     Recognized(&'a str, EstructuraDetectada, bool),
     SameRepo,
+    /// Repositorio recién creado: se agrega como submódulo y se inicializa.
+    NewRepository {
+        url: &'a str,
+        use_template: bool,
+        template: &'a dyn TemplatePort,
+    },
     New {
         use_template: bool,
         template: &'a dyn TemplatePort,
@@ -31,6 +37,34 @@ pub(crate) fn execute(
     }
     let (url, summary, draft) = match source {
         LinkSource::SameRepo => (None, None, false),
+        LinkSource::NewRepository { url, use_template, template } => {
+            validate_url(url)?;
+            let location = same_repo_location(location)?;
+            if location == Path::new(".") {
+                return Err("Elige una carpeta para el submódulo del Vault.".into());
+            }
+            fs.validate_vault_directory(&root, &location)?;
+            let origin = if use_template {
+                VaultOrigin::NewTemplate
+            } else {
+                VaultOrigin::NewEmpty
+            };
+            let config = VaultConfig {
+                managed_submodule: Some(true),
+                mode: VaultMode::Submodule,
+                location: location.clone(),
+                origin,
+                rules_path: None,
+                estructura_detectada: None,
+            };
+            let destination = root.join(&location);
+            git.add_submodule(&root, url, &location, &mut || {
+                apply_template::execute(fs, template, &destination, origin, true, &mut || {
+                    repository.save(&root, &config)
+                })
+            })?;
+            return Ok(Vault { root: destination, config });
+        }
         LinkSource::New { use_template, template } => {
             let location = same_repo_location(location)?;
             if location == Path::new(".") {
@@ -52,7 +86,7 @@ pub(crate) fn execute(
             };
             resolve_submodule(git, &root, &mut config)?;
             let destination = root.join(&config.location);
-            apply_template::execute(fs, template, &destination, origin, &mut || {
+            apply_template::execute(fs, template, &destination, origin, false, &mut || {
                 repository.save(&root, &config)
             })?;
             return Ok(Vault { root: destination, config });
@@ -93,7 +127,10 @@ pub(crate) fn execute(
         {
             return Err("La carpeta pertenece a un submódulo de otro repositorio.".into());
         }
-        persist(repository, fs, &root, &mut config, draft)?;
+        let location = config.location.clone();
+        fs.with_vault_directory(&root, &location, &mut || {
+            persist(repository, fs, &root, &mut config, draft)
+        })?;
     }
     Ok(Vault {
         root: if config.location == Path::new(".") {
