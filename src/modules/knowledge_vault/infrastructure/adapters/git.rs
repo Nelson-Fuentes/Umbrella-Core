@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     ffi::OsStr,
     fs, io,
     path::{Component, Path, PathBuf},
@@ -366,6 +367,7 @@ impl GitPort for Git<'_> {
         let path = std::env::temp_dir().join(format!("umbrella-vault-{}", uuid::Uuid::new_v4()));
         fs::create_dir(&path).map_err(|error| error.to_string())?;
         let preview = Preview(path);
+        let url = authenticated_repository_url(url, self.0);
         let mut command = Command::new("git");
         authenticate(&mut command, self.0);
         command
@@ -378,7 +380,7 @@ impl GitPort for Git<'_> {
                 "--depth",
                 "1",
                 "--",
-                url,
+                url.as_ref(),
             ])
             .arg(&preview.0)
             .env("GIT_TERMINAL_PROMPT", "0")
@@ -462,11 +464,12 @@ impl GitPort for Git<'_> {
                 return Err("El repositorio ya está registrado como submódulo.".into());
             }
         }
+        let url = authenticated_repository_url(url, self.0);
         let link = run_network(root, self.0, [
             OsStr::new("-c"), OsStr::new("protocol.ext.allow=never"),
             OsStr::new("submodule"), OsStr::new("add"),
             OsStr::new("--name"), OsStr::new(&name),
-            OsStr::new("--"), OsStr::new(url), path.as_os_str(),
+            OsStr::new("--"), OsStr::new(url.as_ref()), path.as_os_str(),
         ]).and_then(|output| {
             if output.status.success() {
                 persist()
@@ -576,6 +579,19 @@ fn network_command(root: &Path, has_ssh_override: bool, token: Option<&str>) -> 
     Ok(command)
 }
 
+fn authenticated_repository_url<'a>(url: &'a str, token: Option<&str>) -> Cow<'a, str> {
+    if token.is_none() {
+        return Cow::Borrowed(url);
+    }
+    if let Some(path) = url.strip_prefix("git@github.com:") {
+        return Cow::Owned(format!("https://github.com/{}", path.trim_start_matches('/')));
+    }
+    if let Some(path) = url.strip_prefix("ssh://git@github.com/") {
+        return Cow::Owned(format!("https://github.com/{path}"));
+    }
+    Cow::Borrowed(url)
+}
+
 fn authenticate(command: &mut Command, token: Option<&str>) {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
     let Some(token) = token else {
@@ -585,7 +601,7 @@ fn authenticate(command: &mut Command, token: Option<&str>) {
         command.env_remove(variable);
     }
     command
-        .env("GIT_CONFIG_COUNT", "3")
+        .env("GIT_CONFIG_COUNT", "1")
         .env("GIT_CONFIG_KEY_0", "http.https://github.com/.extraHeader")
         .env(
             "GIT_CONFIG_VALUE_0",
@@ -593,11 +609,7 @@ fn authenticate(command: &mut Command, token: Option<&str>) {
                 "Authorization: Basic {}",
                 STANDARD.encode(format!("x-access-token:{token}"))
             ),
-        )
-        .env("GIT_CONFIG_KEY_1", "url.https://github.com/.insteadOf")
-        .env("GIT_CONFIG_VALUE_1", "git@github.com:")
-        .env("GIT_CONFIG_KEY_2", "url.https://github.com/.insteadOf")
-        .env("GIT_CONFIG_VALUE_2", "ssh://git@github.com/");
+        );
 }
 
 fn git_command(root: &Path) -> Command {
@@ -714,9 +726,58 @@ mod tests {
         assert!(header(&first).is_some());
         assert_ne!(header(&first), header(&second));
         assert_eq!(header(&anonymous), None);
+        assert_eq!(
+            first
+                .get_envs()
+                .find(|(key, _)| *key == "GIT_CONFIG_COUNT")
+                .and_then(|(_, value)| value),
+            Some(OsStr::new("1"))
+        );
+        assert!(!first.get_envs().any(|(key, _)| key == "GIT_CONFIG_KEY_1" || key == "GIT_CONFIG_KEY_2"));
         for variable in ["GIT_TRACE", "GIT_TRACE_CURL", "GIT_TRACE_PACKET", "GIT_CURL_VERBOSE"] {
             assert!(first.get_envs().any(|(key, value)| key == variable && value.is_none()));
         }
+    }
+
+    #[test]
+    fn authenticated_repository_url_rewrites_only_github_ssh_when_token_present() {
+        assert_eq!(
+            authenticated_repository_url("git@github.com:owner/repo.git", Some("token")),
+            "https://github.com/owner/repo.git"
+        );
+        assert_eq!(
+            authenticated_repository_url("ssh://git@github.com/owner/repo.git", Some("token")),
+            "https://github.com/owner/repo.git"
+        );
+        assert_eq!(
+            authenticated_repository_url("https://github.com/owner/repo.git", Some("token")),
+            "https://github.com/owner/repo.git"
+        );
+        assert_eq!(
+            authenticated_repository_url("git@gitlab.com:owner/repo.git", Some("token")),
+            "git@gitlab.com:owner/repo.git"
+        );
+        assert_eq!(
+            authenticated_repository_url("ssh://git@example.com/owner/repo.git", Some("token")),
+            "ssh://git@example.com/owner/repo.git"
+        );
+        assert_eq!(
+            authenticated_repository_url("/tmp/local-repo", Some("token")),
+            "/tmp/local-repo"
+        );
+
+        assert_eq!(
+            authenticated_repository_url("git@github.com:owner/repo.git", None),
+            "git@github.com:owner/repo.git"
+        );
+        assert_eq!(
+            authenticated_repository_url("ssh://git@github.com/owner/repo.git", None),
+            "ssh://git@github.com/owner/repo.git"
+        );
+        assert_eq!(
+            authenticated_repository_url("https://github.com/owner/repo.git", None),
+            "https://github.com/owner/repo.git"
+        );
     }
 
     #[test]

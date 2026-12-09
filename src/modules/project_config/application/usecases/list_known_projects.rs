@@ -31,6 +31,16 @@ impl ProjectConfigService {
         Ok(missing)
     }
 
+    pub fn projects_with_github_node(&self) -> Result<Vec<(String, String)>, ProjectConfigError> {
+        let mut projects = Vec::new();
+        for project in self.registry.list()? {
+            if let Some(node_id) = self.registry.github_project_node_id(&project.id)? {
+                projects.push((project.id, node_id));
+            }
+        }
+        Ok(projects)
+    }
+
     pub fn store_display_name(&self, id: &str, name: &str) -> Result<(), ProjectConfigError> {
         self.registry.set_display_name(id, name)
     }

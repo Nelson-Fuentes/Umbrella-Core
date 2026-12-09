@@ -191,9 +191,12 @@ impl KnownProjectsRepository for SqliteKnownProjectsRepository {
     }
 
     fn set_display_name(&self, id: &str, name: &str) -> Result<(), ProjectConfigError> {
+        if name.trim().is_empty() {
+            return Ok(());
+        }
         self.connection()?
             .execute(
-                "UPDATE known_umbrella_projects SET display_name = ?2 WHERE id = ?1 AND (display_name IS NULL OR trim(display_name) = '')",
+                "UPDATE known_umbrella_projects SET display_name = ?2 WHERE id = ?1 AND COALESCE(display_name, '') <> ?2",
                 params![id, name],
             )
             .map_err(registry_error)?;
@@ -253,7 +256,7 @@ mod tests {
     }
 
     #[test]
-    fn github_project_node_id_and_set_display_name_fill_only_once() {
+    fn github_project_node_id_and_set_display_name_ignores_empty_titles() {
         let repository = SqliteKnownProjectsRepository(
             SqliteKnownProjectsDatasource::new(Connection::open_in_memory().unwrap()).unwrap(),
         );
@@ -284,10 +287,44 @@ mod tests {
             Some("First Title")
         );
 
-        repository.set_display_name("proj-1", "Second Title").unwrap();
+        repository.set_display_name("proj-1", "   ").unwrap();
         assert_eq!(
             repository.list().unwrap()[0].display_name.as_deref(),
             Some("First Title")
+        );
+    }
+
+    #[test]
+    fn set_display_name_updates_when_title_changes() {
+        let repository = SqliteKnownProjectsRepository(
+            SqliteKnownProjectsDatasource::new(Connection::open_in_memory().unwrap()).unwrap(),
+        );
+        repository
+            .register_with_github_project(
+                KnownUmbrellaProject {
+                    id: "proj-1".into(),
+                    provider: "github".into(),
+                    owner: "umbrella".into(),
+                    name: "specs".into(),
+                    display_name: None,
+                    local_path: None,
+                    is_active: true,
+                    last_opened_at: OffsetDateTime::UNIX_EPOCH,
+                },
+                Some("PVT_node_123"),
+            )
+            .unwrap();
+
+        repository.set_display_name("proj-1", "First Title").unwrap();
+        assert_eq!(
+            repository.list().unwrap()[0].display_name.as_deref(),
+            Some("First Title")
+        );
+
+        repository.set_display_name("proj-1", "Second Title").unwrap();
+        assert_eq!(
+            repository.list().unwrap()[0].display_name.as_deref(),
+            Some("Second Title")
         );
     }
 }
